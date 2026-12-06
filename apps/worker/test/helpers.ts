@@ -1,20 +1,18 @@
 // Test harness: every start() boots a real `wrangler dev --local` (workerd + miniflare) on a random port
-// with fresh local D1 / Durable Object state (a copy of a migrated template) and its own vars.
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+// with fresh local Durable Object state (the Store migrates itself) and its own vars.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import type { ServerMsg } from '@jam/protocol';
 import type { RateRules } from '../src/rates.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const WRANGLER = resolve(ROOT, '../../node_modules/wrangler/bin/wrangler.js');
-const run = promisify(execFile);
-const ENV = { ...process.env, WRANGLER_SEND_METRICS: 'false', NO_COLOR: '1', CI: '1' };
+const ENV = { ...process.env, WRANGLER_SEND_METRICS: 'false', NO_COLOR: '1', CI: '1', JO_SKIP_WEB_BUILD: '1' };
+const CONFIG = resolve(ROOT, '../../wrangler.jsonc');
 
 export interface Overrides {
   rates?: Partial<RateRules>;
@@ -44,28 +42,16 @@ async function freePort(): Promise<number> {
   });
 }
 
-/** Migrated empty D1 state, shared by all test processes (keyed by the migrations' content). */
-async function template(): Promise<string> {
-  const h = createHash('sha256');
-  for (const f of ['migrations/0001_init.sql']) h.update(readFileSync(join(ROOT, f)));
-  const dir = join(tmpdir(), 'jo-d1-template-' + h.digest('hex').slice(0, 12));
-  if (existsSync(dir)) return dir;
-  const work = mkdtempSync(join(tmpdir(), 'jo-d1-build-'));
-  await run(process.execPath, [WRANGLER, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', work], { cwd: ROOT, env: ENV });
-  try { renameSync(work, dir); } catch { rmSync(work, { recursive: true, force: true }); }
-  return dir;
-}
-
 export async function start(o: Overrides = {}): Promise<TestServer> {
   const state = mkdtempSync(join(tmpdir(), 'jo-wd-'));
   const persist = join(state, 'p');
-  cpSync(await template(), persist, { recursive: true });
   const rates: Partial<RateRules> = {
     auth: { capacity: 1000, windowMs: 60_000 }, join: { capacity: 1000, windowMs: 60_000 }, roomCreate: { capacity: 1000, windowMs: 60_000 },
     ...o.rates,
   };
   const vars: Record<string, string> = {
     SECRET: 'test-secret-' + Math.random(),
+    TEST_SQL: '1',
     PBKDF2_ITERATIONS: '1000',
     LOG: process.env.JO_LOG ?? '0',
     RATE_LIMITS: JSON.stringify(rates),
@@ -83,10 +69,10 @@ export async function start(o: Overrides = {}): Promise<TestServer> {
   writeFileSync(envFile, Object.entries(vars).map(([k, v]) => `${k}='${v}'`).join('\n') + '\n');
   const port = await freePort();
   const inspector = await freePort();
-  const args = [WRANGLER, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(inspector),
+  const args = [WRANGLER, 'dev', '--config', CONFIG, '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(inspector),
     '--persist-to', persist, '--env-file', envFile, '--test-scheduled', '--show-interactive-dev-session=false', '--log-level', process.env.JO_TEST_LOG ? 'log' : 'warn'];
   if (o.assets) args.push('--assets', o.assets);
-  const child: ChildProcess = spawn(process.execPath, args, { cwd: ROOT, env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child: ChildProcess = spawn(process.execPath, args, { cwd: resolve(ROOT, '../..'), env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout!.on('data', (d) => { output += d; });
   child.stderr!.on('data', (d) => { output += d; });
@@ -106,9 +92,9 @@ export async function start(o: Overrides = {}): Promise<TestServer> {
     base,
     wsBase: `ws://127.0.0.1:${port}`,
     async sql(query) {
-      const { stdout } = await run(process.execPath, [WRANGLER, 'd1', 'execute', 'DB', '--local', '--persist-to', persist, '--json', '--command', query], { cwd: ROOT, env: ENV });
-      const parsed = JSON.parse(stdout.slice(stdout.indexOf('[')));
-      return parsed[0].results;
+      const r = await fetch(base + '/api/__test/sql', { method: 'POST', body: query });
+      if (!r.ok) throw new Error('sql failed: ' + r.status + ' ' + (await r.text()));
+      return r.json();
     },
     async close() {
       if (child.exitCode === null) {

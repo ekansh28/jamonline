@@ -8,6 +8,7 @@ import {
   type ChatLine, type Peer, type Role, type RoomState, type ServerMsg, type SessionMode, type SignalData,
 } from '@jam/protocol';
 import { newId } from './crypto.ts';
+import { ensureDb } from './store.ts';
 import { Db, ROOM_COLS, type RoomRow, type UserRow } from './db.ts';
 import { config, log, type Env } from './env.ts';
 import { RateLimiter } from './ratelimit.ts';
@@ -104,6 +105,7 @@ export class Room extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    ensureDb(env);
     this.db = new Db(env.DB);
     // Lets clients keep a socket warm without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));

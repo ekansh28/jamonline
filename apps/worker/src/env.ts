@@ -1,4 +1,5 @@
 import type { Room } from './room.ts';
+import type { Store } from './store.ts';
 import { DEFAULT_RATES, type RateRules } from './rates.ts';
 
 export type { RateRule, RateRules } from './rates.ts';
@@ -7,7 +8,11 @@ export type { RateRule, RateRules } from './rates.ts';
 export interface RateLimitBinding { limit(o: { key: string }): Promise<{ success: boolean }> }
 
 export interface Env {
+  /** D1-compatible facade over the Store Durable Object (installed by ensureDb), or a real D1 binding. */
   DB: D1Database;
+  STORE?: DurableObjectNamespace<Store>;
+  /** Tests only: enables POST /__test/sql. */
+  TEST_SQL?: string;
   ROOM: DurableObjectNamespace<Room>;
   ASSETS: Fetcher;
   AUTH_LIMITER?: RateLimitBinding;

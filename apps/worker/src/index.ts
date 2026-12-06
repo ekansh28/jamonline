@@ -14,6 +14,8 @@ import { socialRoutes } from './social.ts';
 import { ticketSecret, verifyTicket } from './tickets.ts';
 
 export { Room } from './room.ts';
+export { Store } from './store.ts';
+import { ensureDb } from './store.ts';
 
 const router = new Router();
 
@@ -117,6 +119,7 @@ async function handleStatic(request: Request, env: Env, url: URL): Promise<Respo
 
 export default {
   async fetch(request, env, exec): Promise<Response> {
+    ensureDb(env);
     const start = Date.now();
     const cfg = config(env);
     let url: URL;
@@ -128,6 +131,12 @@ export default {
     let res: Response;
     try {
       if (url.pathname === '/ws') return await handleWs(request, env, url, ip);
+      // Test-only raw SQL against the Store (never enabled in production: TEST_SQL is not a deployed var).
+      if (url.pathname === '/api/__test/sql' && env.TEST_SQL === '1' && env.STORE) {
+        const q = await request.text();
+        const stub = env.STORE.get(env.STORE.idFromName('main')) as unknown as { raw(q: string): Promise<unknown> };
+        return Response.json(await stub.raw(q));
+      }
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) res = await handleApi(request, env, exec, url, ip);
       else res = await handleStatic(request, env, url);
     } catch (e) {
@@ -145,6 +154,7 @@ export default {
   /** Cron: expired sessions, stale guests, and occupancy reconciliation for rooms whose sockets may
    *  have been dropped without a close event (e.g. during a deploy). */
   async scheduled(_event, env): Promise<void> {
+    ensureDb(env);
     const db = new Db(env.DB);
     await sessionSweep(db);
     isolateLimiter.sweep(60 * 60_000);

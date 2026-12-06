@@ -1,36 +1,33 @@
 // Cloudflare Workers config for Jamonline: Worker (REST + /ws routing) + Room Durable Object
-// (WebSocket signaling, hibernation) + D1 (accounts, rooms, social) + static assets (the SPA).
-// First-time deploy steps: docs/DEPLOY.md.
+// (WebSocket signaling, hibernation) + Store Durable Object (SQLite: accounts, rooms, social)
+// + static assets (the SPA). Lives at the repo root so a plain `npx wrangler deploy` (Cloudflare
+// Workers Builds default) builds and deploys everything; nothing to create or migrate by hand.
+// Details: docs/DEPLOY.md.
 {
-  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "jamonline",
-  "main": "src/index.ts",
+  "main": "apps/worker/src/index.ts",
   "compatibility_date": "2026-12-01",
+
+  // Runs before every `wrangler deploy` / `wrangler dev`: builds the SPA into apps/web/dist.
+  "build": { "command": "node scripts/build-web.mjs", "watch_dir": "apps/web/src" },
+  // (Commands run from the repository root, where this file lives.)
+  // Migration .sql files are bundled as text and applied by the Store object itself.
+  "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
 
   // The built SPA (npm run build -w apps/web). Security headers come from apps/web/public/_headers.
   // /api/* and /ws always reach the Worker; navigations to unknown paths get index.html.
   "assets": {
-    "directory": "../web/dist",
+    "directory": "apps/web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/ws"]
   },
 
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "jamonline",
-      // Placeholder. Run `npx wrangler d1 create jamonline` once and paste the printed database_id here.
-      // Local dev (`wrangler dev`) ignores it and uses a local SQLite file under .wrangler/state.
-      "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
-  ],
-
   "durable_objects": {
-    "bindings": [{ "name": "ROOM", "class_name": "Room" }]
+    "bindings": [{ "name": "ROOM", "class_name": "Room" }, { "name": "STORE", "class_name": "Store" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Store"] }],
 
   // Workers Rate Limiting API (period must be 10 or 60 s). Without these bindings (or when the
   // RATE_LIMITS var is set, as in tests) the Worker falls back to in-isolate token buckets.
@@ -52,9 +49,10 @@
     // existing hashes are upgraded automatically at each user's next login.
     "PBKDF2_ITERATIONS": "10000"
   },
-  // Secrets (not in this file): `wrangler secret put SECRET` (ticket HMAC key, required),
+  // Secrets (not in this file, all optional): SECRET (ticket HMAC key; if unset one is generated and
+  // kept in the Store),
   // optional TURN_SECRET, CF_TURN_KEY_ID + CF_TURN_KEY_API_TOKEN (Cloudflare Realtime TURN).
-  // Local dev reads them from .dev.vars (see .dev.vars.example).
+  // Local dev reads them from .dev.vars (see apps/worker/.dev.vars.example).
 
   "observability": { "enabled": true }
 }

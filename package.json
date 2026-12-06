@@ -8,10 +8,10 @@
     "packages/protocol"
   ],
   "scripts": {
-    "dev": "npm run dev -w apps/worker & npm run dev -w apps/web",
+    "dev": "wrangler dev --port 8787 & npm run dev -w apps/web",
     "build": "npm run build -w apps/web",
-    "start": "npm run build && npm run dev -w apps/worker",
-    "deploy": "npm run build && npm run deploy -w apps/worker",
+    "start": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
     "test": "npm test -w apps/worker && npm test -w apps/web",
     "typecheck": "tsc -p apps/web && tsc -p apps/worker && tsc -p apps/worker/test"
   },

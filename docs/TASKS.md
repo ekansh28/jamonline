@@ -77,7 +77,7 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 
 | ID | Task | Owner | Depends on | Status | Evidence / blocker |
 |---|---|---|---|---|---|
-| T5.1 | Port backend to Cloudflare Workers (DO rooms, D1, static assets, TURN) | BE | T2.1 | ✅ | 36/36 worker tests under `wrangler dev`; e2e 17/17; Node server removed; docs/DEPLOY.md |
+| T5.1 | Port backend to Cloudflare Workers (DO rooms, Store DO database, static assets, TURN) | BE | T2.1 | ✅ | 36/36 worker tests under `wrangler dev`; e2e 17/17; Node server removed; docs/DEPLOY.md |
 | T5.2 | Deploy to Cloudflare | Lead | T5.1 | ⛔ | Needs the owner's Cloudflare sign-in |
 | T5.3 | Re-run e2e + perf against the deployed site | QA, Perf | T5.2 | ⬜ | |
 | T5.4 | Let Durable Objects hibernate (quieter signaling) | Perf, BE | T5.1 | ⬜ | Biggest cost lever, ARCHITECTURE §10 |

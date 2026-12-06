@@ -8,7 +8,7 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 - **Assets:** account credentials and sessions, room access (passwords, invites), what people play
   (live audio, local recordings), chat, profile data, IP addresses, TURN credentials, server secrets.
 - **Boundaries:** browser ↔ control plane (HTTPS/WSS), browser ↔ browser (DTLS), browser ↔ TURN relay,
-  Worker ↔ Durable Object ↔ D1 (inside Cloudflare).
+  Worker ↔ Durable Objects (Room, Store) (inside Cloudflare).
 
 ## 2. Threat model (STRIDE)
 
@@ -54,5 +54,5 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 - [ ] `SECRET` set with `wrangler secret put` (≥ 32 random bytes), rotated on compromise (invalidates tickets only).
 - [ ] TURN configured: Cloudflare Realtime TURN key or coturn `use-auth-secret` with `TURN_SECRET`.
 - [ ] Cookies `Secure` in production (HTTPS only).
-- [ ] D1 backups / Time Travel enabled; restore tested.
+- [ ] Store DO point-in-time recovery restore tested.
 - [ ] `_headers` deployed and `crossOriginIsolated === true` checked on the live site.

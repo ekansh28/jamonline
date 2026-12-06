@@ -9,7 +9,7 @@ Measured numbers: [PERFORMANCE.md](PERFORMANCE.md). Decisions and phases: [PLAN.
                  Control plane (HTTPS + WebSocket, small JSON)            Media plane (UDP, peer to peer)
  ┌──────────────┐   REST /api/*   ┌──────────────────────────────┐
  │ Browser A    │ ───────────────▶│ Cloudflare Worker            │
- │ Preact SPA   │                 │  auth, rooms, social, ICE    │──▶ D1 (users, sessions, rooms,
+ │ Preact SPA   │                 │  auth, rooms, social, ICE    │──▶ Store DO (users, sessions, rooms,
  │ AudioWorklets│   WS /ws        │  tickets (HMAC, 60 s, 1-use) │        friends, bands, history)
  │ WebCodecs    │ ───────────────▶│ Durable Object "Room" (1/room)│
  └──────┬───────┘                 │  peers, roles, chat, tempo,  │
@@ -27,7 +27,7 @@ Measured numbers: [PERFORMANCE.md](PERFORMANCE.md). Decisions and phases: [PLAN.
 - **Media plane** is a full mesh of `RTCPeerConnection`s (one per pair). Audio goes straight between
   browsers unless ICE has to fall back to a TURN relay. No server decodes, mixes or transcodes audio.
 - The control plane is a single Cloudflare Worker (`apps/worker`): REST + `/ws` routing in the Worker,
-  one `Room` Durable Object per room (WebSocket Hibernation API), D1 for accounts/rooms/social, and the
+  one `Room` Durable Object per room (WebSocket Hibernation API), a `Store` Durable Object (SQLite) for accounts/rooms/social, and the
   SPA as static assets. Deploy steps: [DEPLOY.md](DEPLOY.md).
 
 ## 2. Client module map (`apps/web/src`)
@@ -156,7 +156,7 @@ The web app detects it on `ws://127.0.0.1:<port>` and hands it the room ticket.
 - Signaling: ~0.7 incoming WS messages/s per musician (clock ping every 10 s + `stats` ~0.2/s per peer).
 - Prices: Workers $5/mo base, 10 M requests + 30 M CPU-ms included; DO $0.15/M requests (incoming WS
   messages billed 20:1), $12.50/M GB-s duration over 400k GB-s, billed only while not hibernating;
-  D1 50 M rows written included ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)).
+  SQLite-in-DO storage 50 M rows written included ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)).
   Realtime TURN/SFU $0.05/GB egress, first 1,000 GB/month free, ingress free
   ([Realtime pricing](https://developers.cloudflare.com/realtime/pricing/)). Hetzner CCX13 (2 dedicated
   vCPU) €43.49/mo, CCX23 (4 vCPU) €86.49/mo, 20 TB traffic included, €1/TB after (EU,
@@ -174,7 +174,7 @@ DO requests = 0.7 × 648,000 × M / 20 = 22,680·M. DO GB-s (128 MB objects, M/4
 | DO requests $ | 0 | 0.19 | 3.25 | 33.87 |
 | DO duration $ (never hibernating) | 0 | 20.31 | 248.13 | 2,526.25 |
 | Workers base + API $ (30 req/session-h; ~50 ms CPU per login, assumed) | 5 | 5 | 5 | 19.40 |
-| D1 $ (~10 writes/session) | 0 | 0 | 0 | 0 |
+| Store DO $ (~10 queries/session, counted as DO requests + rows written) | 0 | 0 | 0 | 0 |
 | **Total, all Cloudflare** | **≈ $5** | **≈ $54** | **≈ $989** | **≈ $10,360** |
 
 Two levers change the large rows:

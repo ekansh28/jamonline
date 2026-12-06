@@ -21,13 +21,13 @@ Requires Node ≥ 22.18 and a Chromium-based browser for the full feature set.
 npm install
 
 # Development: API + signaling on :8787, Vite on :5173 (proxies /api and /ws)
-npm run dev                     # Worker (wrangler dev, local D1 + Durable Objects) + Vite; open http://localhost:5173
+npm run dev                     # Worker (wrangler dev, local Durable Objects) + Vite; open http://localhost:5173
 
 # Production build of the web app, served by the Worker exactly as in production
 npm run build && npm run dev -w apps/worker   # http://127.0.0.1:8787
 ```
 
-Deploying to Cloudflare (D1, Durable Objects, secrets, TURN, rollback): [docs/DEPLOY.md](docs/DEPLOY.md).
+Deploying to Cloudflare (Workers Builds from GitHub, Durable Objects, TURN, rollback): [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Tests
 
@@ -51,7 +51,7 @@ apps/web          Preact + signals SPA (Vite)
   src/studio      JamSession orchestration, studio, setup wizard, diagnostics
   src/ui          design-system primitives
   src/pages       landing, auth, dashboard, rooms, radar, profile, bands, recordings, settings, invite
-apps/worker       Cloudflare Worker: REST API, Durable Object per room (signaling), D1, static assets
+apps/worker       Cloudflare Worker: REST API, Durable Object per room (signaling), Store DO database, static assets
 packages/protocol shared types and limits (the client/server contract)
 bench/            transport benchmark harness
 e2e/              end-to-end browser test
