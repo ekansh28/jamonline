@@ -1,0 +1,1 @@
+{ "extends": "../tsconfig.base.json", "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": [] }, "include": ["bench.ts", "../apps/web/src/audio", "../apps/web/src/net", "../packages/protocol"] }

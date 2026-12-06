@@ -1,0 +1,195 @@
+/* Jamonline design tokens.
+ * Dark graphite is the default (studios are dim rooms); light theme under [data-theme="light"].
+ * Raw values live here only. Components consume semantic names (--surface-*, --text-*, --line-*).
+ * Breakpoints (not expressible as custom properties): compact < 600px, medium 600-1023px, wide >= 1024px.
+ */
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces: graphite scale, slightly cool ---- */
+  --surface-0: #0c0d0f;   /* app background */
+  --surface-1: #131417;   /* panels, cards */
+  --surface-2: #1a1c20;   /* controls, raised areas */
+  --surface-3: #22252a;   /* hover */
+  --surface-4: #2b2f35;   /* pressed / selected */
+  --surface-inset: #08090a; /* meter wells, fader slots */
+
+  --line-1: #23262b;      /* hairline separators */
+  --line-2: #30343a;      /* component borders */
+  --line-3: #464b53;      /* strong borders, hover borders */
+
+  --text-1: #ecedef;      /* primary: 15.9:1 on surface-1 */
+  --text-2: #b3b7be;      /* secondary: 9.4:1 */
+  --text-3: #8b9099;      /* tertiary / captions: 5.6:1 */
+  --text-disabled: #5d626a;
+  --text-on-accent: #0b0d18;
+
+  /* ---- One accent: "cobalt" — focus, selection, primary action ---- */
+  --accent: #8fa2ff;
+  --accent-hover: #a4b3ff;
+  --accent-press: #7b8ff0;
+  --accent-text: #a9b7ff;              /* links on dark surfaces, 8.6:1 */
+  --accent-tint: rgb(143 162 255 / 0.12);
+  --accent-line: rgb(143 162 255 / 0.45);
+
+  /* ---- Semantic ---- */
+  --ok: #46c287;
+  --ok-text: #6fd6a3;
+  --ok-tint: rgb(70 194 135 / 0.13);
+  --warn: #e6b23e;
+  --warn-text: #f0c766;
+  --warn-tint: rgb(230 178 62 / 0.13);
+  --danger: #ec5d5d;
+  --danger-text: #ff8b85;
+  --danger-tint: rgb(236 93 93 / 0.13);
+  --danger-solid: #d94545;  /* danger button fill, white text 4.6:1 */
+
+  /* Signal levels (meters): green < -18 dBFS, amber -18..-6, red > -6 */
+  --level-ok: #46c287;
+  --level-hot: #e6b23e;
+  --level-clip: #ec5d5d;
+  --level-off: #1d2024;
+
+  /* Latency grades (always paired with a text label, never colour alone) */
+  --lat-excellent: #46c287; /* <= 20 ms */
+  --lat-good: #a6cf52;      /* 20-35 ms */
+  --lat-noticeable: #e6b23e;/* 35-50 ms */
+  --lat-difficult: #ec5d5d; /* > 50 ms */
+  --lat-unknown: #8b9099;
+
+  /* ---- Typography ---- */
+  --font-sans: "Inter", "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --fs-2xs: 11px;  /* meter scales, micro labels (uppercase) */
+  --fs-xs: 12px;   /* captions, badges */
+  --fs-sm: 13px;   /* secondary UI */
+  --fs-md: 14px;   /* default UI text */
+  --fs-lg: 16px;   /* long-form body, large inputs */
+  --fs-xl: 19px;   /* section titles */
+  --fs-2xl: 24px;  /* page titles */
+  --fs-3xl: 32px;  /* landing headings */
+  --fs-4xl: 44px;  /* landing headline (desktop only) */
+
+  --lh-tight: 1.2;
+  --lh-snug: 1.35;
+  --lh-body: 1.55;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  --tracking-caps: 0.06em;
+
+  /* ---- Spacing: 4px base ---- */
+  --s-0: 0;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-16: 64px;
+  --s-20: 80px;
+
+  /* ---- Shape ---- */
+  --r-1: 2px;  /* meters, chips inside controls */
+  --r-2: 4px;  /* buttons, inputs */
+  --r-3: 6px;  /* cards, dialogs, menus */
+  --r-round: 999px; /* avatars and status dots only */
+
+  --border: 1px solid var(--line-2);
+  --border-subtle: 1px solid var(--line-1);
+
+  /* Control heights */
+  --h-sm: 28px;
+  --h-md: 34px;
+  --h-lg: 42px;
+
+  /* ---- Elevation: borders do the work; shadows only for floating layers ---- */
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45), 0 0 0 1px var(--line-2);
+  --scrim: rgb(4 5 6 / 0.72);
+
+  /* ---- Focus ---- */
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px var(--accent);
+  --focus-outline: 2px solid var(--accent);
+  --focus-offset: 2px;
+
+  /* ---- Motion: short, functional ---- */
+  --dur-instant: 60ms;
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-slow: 260ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ---- Layout ---- */
+  --shell-h: 52px;
+  --w-content: 1200px;
+  --w-narrow: 720px;
+  --w-form: 520px;
+  --gutter: var(--s-6);
+
+  /* ---- Z layers ---- */
+  --z-shell: 20;
+  --z-menu: 40;
+  --z-toast: 60;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-0: #f3f3f1;
+  --surface-1: #ffffff;
+  --surface-2: #f6f6f4;
+  --surface-3: #ececea;
+  --surface-4: #e1e1de;
+  --surface-inset: #e6e6e3;
+
+  --line-1: #e5e5e2;
+  --line-2: #d3d3cf;
+  --line-3: #b4b4af;
+
+  --text-1: #15171a;   /* 17.6:1 on white */
+  --text-2: #454a52;   /* 9.0:1 */
+  --text-3: #5f646c;   /* 6.0:1 */
+  --text-disabled: #9a9ea4;
+  --text-on-accent: #ffffff;
+
+  --accent: #3a4fd0;
+  --accent-hover: #2f43bd;
+  --accent-press: #2838a3;
+  --accent-text: #3346c4;
+  --accent-tint: rgb(58 79 208 / 0.09);
+  --accent-line: rgb(58 79 208 / 0.45);
+
+  --ok: #1f8a57;
+  --ok-text: #18714a;
+  --ok-tint: rgb(31 138 87 / 0.1);
+  --warn: #b07a00;
+  --warn-text: #845b00;
+  --warn-tint: rgb(196 140 0 / 0.12);
+  --danger: #cf3b3b;
+  --danger-text: #b42a2a;
+  --danger-tint: rgb(207 59 59 / 0.09);
+  --danger-solid: #c53030;
+
+  --level-ok: #22a565;
+  --level-hot: #d79b12;
+  --level-clip: #d63c3c;
+  --level-off: #d9d9d5;
+
+  --lat-excellent: #1f8a57;
+  --lat-good: #5f8a14;
+  --lat-noticeable: #b07a00;
+  --lat-difficult: #cf3b3b;
+  --lat-unknown: #5f646c;
+
+  --shadow-pop: 0 8px 24px rgb(20 22 26 / 0.14), 0 0 0 1px var(--line-2);
+  --scrim: rgb(20 22 26 / 0.45);
+}

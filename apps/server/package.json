@@ -1,0 +1,12 @@
+{
+  "name": "@jam/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --disable-warning=ExperimentalWarning src/main.ts",
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts"
+  },
+  "dependencies": { "ws": "^8.23.1", "@jam/protocol": "*" },
+  "devDependencies": { "@types/ws": "^8.18.0", "@types/node": "^22.18.0", "typescript": "^7.0.2" }
+}

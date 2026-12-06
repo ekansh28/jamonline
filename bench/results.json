@@ -1,0 +1,552 @@
+{
+  "when": "2026-12-06T09:50:04.693Z",
+  "chrome": "158.0.8127.88",
+  "host": {
+    "cpus": 4,
+    "model": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "memGB": 16
+  },
+  "durationSec": 20,
+  "results": [
+    {
+      "name": "idle (engine only, no link)",
+      "durationSec": 20.008,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 15.9,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 0.7,
+        "scriptMsPerSec": 0.1,
+        "heapMB": 2
+      }
+    },
+    {
+      "name": "A track Opus 10ms",
+      "durationSec": 20.014,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 15.3,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 1.2,
+        "scriptMsPerSec": 0.3,
+        "heapMB": 2
+      },
+      "clicksSent": 40,
+      "clicksDetected": 40,
+      "latencyMs": {
+        "median": 59.4,
+        "p05": 59.4,
+        "p95": 69.4,
+        "min": 59.4,
+        "max": 69.4
+      },
+      "recvTransport": "track",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 0,
+        "lossPct": 0,
+        "jitterBufferMs": 30,
+        "concealedPct": 0,
+        "recvKbps": 114.3,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": null,
+      "sender": null
+    },
+    {
+      "name": "B codec Opus 2.5ms",
+      "durationSec": 20.006,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 28.3,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 58.7,
+        "scriptMsPerSec": 21.2,
+        "heapMB": 6.3
+      },
+      "clicksSent": 40,
+      "clicksDetected": 40,
+      "latencyMs": {
+        "median": 24.6,
+        "p05": 19,
+        "p95": 28.7,
+        "min": 18.5,
+        "max": 29
+      },
+      "recvTransport": "codec",
+      "link": {
+        "rttMs": 0,
+        "jitterMs": 3.5,
+        "lossPct": 0,
+        "jitterBufferMs": 4.6,
+        "concealedPct": null,
+        "recvKbps": 257.3,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": {
+        "packets": 9203,
+        "lossPct": 0,
+        "late": 0,
+        "jitterMs": 3.5,
+        "oneWayMinMs": 23.7,
+        "oneWayAvgMs": 29.2,
+        "bufferMs": 4.6,
+        "lowMs": 6.2,
+        "targetMs": 2.8,
+        "underruns": 4,
+        "driftPpm": 605,
+        "concealedMs": 80.7,
+        "decodeErrors": 0
+      },
+      "sender": {
+        "packets": 9203,
+        "bytes": 447827,
+        "dropped": 0,
+        "encodeQueue": 0,
+        "lastPacketBytes": 78
+      }
+    },
+    {
+      "name": "B codec Opus 5ms",
+      "durationSec": 20,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 24.9,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 46.8,
+        "scriptMsPerSec": 16.7,
+        "heapMB": 4.3
+      },
+      "clicksSent": 41,
+      "clicksDetected": 40,
+      "latencyMs": {
+        "median": 25,
+        "p05": 22.3,
+        "p95": 34.9,
+        "min": 21.9,
+        "max": 36.8
+      },
+      "recvTransport": "codec",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 5,
+        "lossPct": 0,
+        "jitterBufferMs": 10.3,
+        "concealedPct": null,
+        "recvKbps": 203,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": {
+        "packets": 4604,
+        "lossPct": 0,
+        "late": 0,
+        "jitterMs": 5,
+        "oneWayMinMs": 6.2,
+        "oneWayAvgMs": 12.9,
+        "bufferMs": 10.3,
+        "lowMs": 8.7,
+        "targetMs": 6.6,
+        "underruns": 2,
+        "driftPpm": 511,
+        "concealedMs": 27.3,
+        "decodeErrors": 0
+      },
+      "sender": {
+        "packets": 4604,
+        "bytes": 367464,
+        "dropped": 0,
+        "encodeQueue": 0,
+        "lastPacketBytes": 120
+      }
+    },
+    {
+      "name": "B codec Opus 10ms",
+      "durationSec": 20.015,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 21.8,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 38.8,
+        "scriptMsPerSec": 14,
+        "heapMB": 3.4
+      },
+      "clicksSent": 40,
+      "clicksDetected": 40,
+      "latencyMs": {
+        "median": 53.8,
+        "p05": 32.5,
+        "p95": 67.8,
+        "min": 32.2,
+        "max": 68.8
+      },
+      "recvTransport": "codec",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 3.5,
+        "lossPct": 0,
+        "jitterBufferMs": 21,
+        "concealedPct": null,
+        "recvKbps": 119,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": {
+        "packets": 2303,
+        "lossPct": 0,
+        "late": 0,
+        "jitterMs": 3.5,
+        "oneWayMinMs": 11.6,
+        "oneWayAvgMs": 20.2,
+        "bufferMs": 21,
+        "lowMs": 23.7,
+        "targetMs": 10.3,
+        "underruns": 4,
+        "driftPpm": 457.9,
+        "concealedMs": 90.6,
+        "decodeErrors": 0
+      },
+      "sender": {
+        "packets": 2304,
+        "bytes": 332131,
+        "dropped": 0,
+        "encodeQueue": 0,
+        "lastPacketBytes": 266
+      }
+    },
+    {
+      "name": "B codec 5ms +2% loss +3ms jitter (sim)",
+      "durationSec": 20.018,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 26.1,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 52.7,
+        "scriptMsPerSec": 21.3,
+        "heapMB": 4.3
+      },
+      "clicksSent": 40,
+      "clicksDetected": 40,
+      "latencyMs": {
+        "median": 38.6,
+        "p05": 22.1,
+        "p95": 40,
+        "min": 22,
+        "max": 40.2
+      },
+      "recvTransport": "codec",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 4.7,
+        "lossPct": 3.8,
+        "jitterBufferMs": 12.4,
+        "concealedPct": null,
+        "recvKbps": 193.8,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": {
+        "packets": 4435,
+        "lossPct": 3.8,
+        "late": 89,
+        "jitterMs": 4.7,
+        "oneWayMinMs": 6.3,
+        "oneWayAvgMs": 14.3,
+        "bufferMs": 12.4,
+        "lowMs": 11.9,
+        "targetMs": 6.4,
+        "underruns": 4,
+        "driftPpm": 174.5,
+        "concealedMs": 15.3,
+        "decodeErrors": 0
+      },
+      "sender": {
+        "packets": 4609,
+        "bytes": 367879,
+        "dropped": 0,
+        "encodeQueue": 0,
+        "lastPacketBytes": 117
+      }
+    },
+    {
+      "name": "B codec 5ms +5% loss +10ms jitter (sim)",
+      "durationSec": 20.012,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 25.7,
+      "mode": "loop",
+      "receiverMain": {
+        "taskMsPerSec": 51.9,
+        "scriptMsPerSec": 21.7,
+        "heapMB": 4.1
+      },
+      "clicksSent": 39,
+      "clicksDetected": 40,
+      "latencyMs": {
+        "median": 47.7,
+        "p05": 32.1,
+        "p95": 50.3,
+        "min": 32,
+        "max": 54.6
+      },
+      "recvTransport": "codec",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 5,
+        "lossPct": 7,
+        "jitterBufferMs": 14.5,
+        "concealedPct": null,
+        "recvKbps": 101.3,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": {
+        "packets": 4273,
+        "lossPct": 7,
+        "late": 92,
+        "jitterMs": 5,
+        "oneWayMinMs": 56.8,
+        "oneWayAvgMs": 67.3,
+        "bufferMs": 14.5,
+        "lowMs": 7.8,
+        "targetMs": 12.8,
+        "underruns": 5,
+        "driftPpm": 458.5,
+        "concealedMs": 27.9,
+        "decodeErrors": 0
+      },
+      "sender": {
+        "packets": 4597,
+        "bytes": 366865,
+        "dropped": 0,
+        "encodeQueue": 0,
+        "lastPacketBytes": 19
+      }
+    },
+    {
+      "name": "A track 10ms, two pages/contexts (drift)",
+      "durationSec": 20.005,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 19,
+      "mode": "pair",
+      "receiverMain": {
+        "taskMsPerSec": 1,
+        "scriptMsPerSec": 0.2,
+        "heapMB": 1.9
+      },
+      "senderMain": {
+        "taskMsPerSec": 0.4,
+        "scriptMsPerSec": 0.1,
+        "heapMB": 1.7
+      },
+      "clicksSent": 40,
+      "clicksDetected": 0,
+      "latencyMs": {
+        "median": null,
+        "p05": null,
+        "p95": null,
+        "min": null,
+        "max": null
+      },
+      "recvTransport": "track",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 0,
+        "lossPct": 0,
+        "jitterBufferMs": 50,
+        "concealedPct": 0,
+        "recvKbps": 48,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": null,
+      "sender": null
+    },
+    {
+      "name": "B codec 5ms, two pages/contexts (drift)",
+      "durationSec": 20.015,
+      "engineInfo": {
+        "state": "running",
+        "sampleRate": 48000,
+        "renderQuantumSize": 128,
+        "renderSizeHintSupported": true,
+        "baseLatencyMs": 10.020833333333332,
+        "outputLatencyMs": 30,
+        "crossOriginIsolated": true,
+        "sinkIdSupported": true
+      },
+      "codecSupport": {
+        "encode": true,
+        "decode": true,
+        "encodeRate": 48000
+      },
+      "cpuPctOfOneCore": 29.8,
+      "mode": "pair",
+      "receiverMain": {
+        "taskMsPerSec": 22.5,
+        "scriptMsPerSec": 12,
+        "heapMB": 3.1
+      },
+      "senderMain": {
+        "taskMsPerSec": 28.5,
+        "scriptMsPerSec": 5.7,
+        "heapMB": 3
+      },
+      "clicksSent": 40,
+      "clicksDetected": 0,
+      "latencyMs": {
+        "median": null,
+        "p05": null,
+        "p95": null,
+        "min": null,
+        "max": null
+      },
+      "recvTransport": "codec",
+      "link": {
+        "rttMs": 1,
+        "jitterMs": 4.9,
+        "lossPct": 0,
+        "jitterBufferMs": 15,
+        "concealedPct": null,
+        "recvKbps": 154.5,
+        "relayed": false,
+        "candidates": "host/host"
+      },
+      "codec": {
+        "packets": 4609,
+        "lossPct": 0,
+        "late": 0,
+        "jitterMs": 4.9,
+        "oneWayMinMs": 6.5,
+        "oneWayAvgMs": 12.6,
+        "bufferMs": 15,
+        "lowMs": 16,
+        "targetMs": 6.4,
+        "underruns": 4,
+        "driftPpm": 716.7,
+        "concealedMs": 61.4,
+        "decodeErrors": 0
+      },
+      "sender": {
+        "packets": 4611,
+        "bytes": 370469,
+        "dropped": 0,
+        "encodeQueue": 0,
+        "lastPacketBytes": 117
+      }
+    }
+  ]
+}

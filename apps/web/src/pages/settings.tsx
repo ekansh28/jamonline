@@ -1,0 +1,154 @@
+import { useState } from 'preact/hooks';
+import type { SelfUser } from '@jam/protocol';
+import { api, HttpError } from '../api.ts';
+import { me } from '../session.ts';
+import { navigate } from '../router.ts';
+import { AppShell, logout, PageHeader } from '../ui/shell.tsx';
+import { Button } from '../ui/button.tsx';
+import { Field, Input, Switch } from '../ui/field.tsx';
+import { Tabs } from '../ui/tabs.tsx';
+import { Dialog } from '../ui/dialog.tsx';
+import { toast } from '../ui/toast.tsx';
+import { theme } from '../ui/theme.ts';
+import { dateFmt, errorMessage } from '../ui/format.ts';
+import { useRequireAuth, useTitle } from '../ui/use-async.ts';
+
+export default function Settings(_: { params: Record<string, string> }) {
+  const user = useRequireAuth();
+  useTitle('Settings');
+  if (!user) return <AppShell><div class="page-loading" aria-busy="true" /></AppShell>;
+  return (
+    <AppShell width="narrow">
+      <PageHeader title="Settings" />
+      <div class="panel">
+        <section class="settings-section" aria-labelledby="s-appearance">
+          <header><h2 id="s-appearance">Appearance</h2><p>Saved in this browser.</p></header>
+          <div class="settings-body">
+            <Tabs
+              variant="segmented" label="Theme" value={theme.value}
+              onChange={(v) => { theme.value = v as 'dark' | 'light'; }}
+              items={[{ id: 'dark', label: 'Dark', icon: 'moon' }, { id: 'light', label: 'Light', icon: 'sun' }]}
+            />
+            <p class="text-sm subtle">Dark is easier on the eyes in a dim practice room and is used by default.</p>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="s-audio">
+          <header><h2 id="s-audio">Audio</h2><p>Audio settings belong to the device you play on.</p></header>
+          <div class="settings-body">
+            <p class="text-sm muted">Choose your input and output, set your input level and measure your round-trip latency in the setup wizard. Run diagnostics to check your network before a session.</p>
+            <div class="cluster">
+              <Button icon="sliders" href="/setup">Open audio setup</Button>
+              <Button icon="signal" variant="ghost" href="/diagnostics">Run diagnostics</Button>
+            </div>
+          </div>
+        </section>
+
+        <PrivacySection user={user} />
+
+        <section class="settings-section" aria-labelledby="s-blocked">
+          <header><h2 id="s-blocked">Blocked people</h2></header>
+          <div class="settings-body">
+            <p class="text-sm muted">
+              You can block someone from their profile or from a room's participant list. A list for reviewing and
+              unblocking people isn't available yet.
+            </p>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="s-account">
+          <header><h2 id="s-account">Account</h2></header>
+          <div class="settings-body">
+            <dl class="kv">
+              <dt>Username</dt><dd>@{user.handle}</dd>
+              <dt>Member since</dt><dd>{dateFmt.format(user.createdAt)}</dd>
+            </dl>
+            <div class="cluster">
+              <Button icon="user" href={'/u/' + user.handle}>Edit profile</Button>
+              <Button icon="logout" variant="ghost" onClick={logout}>Log out</Button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <DeleteAccount />
+    </AppShell>
+  );
+}
+
+function PrivacySection({ user }: { user: SelfUser }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const update = async (key: keyof SelfUser['privacy'], value: boolean) => {
+    const prev = me.value!;
+    const privacy = { ...prev.privacy, [key]: value };
+    me.value = { ...prev, privacy }; // optimistic
+    setPending(key);
+    try {
+      const { user: u } = await api.updateProfile({ privacy });
+      me.value = u;
+    } catch (e) {
+      me.value = prev;
+      toast.error('Not saved. ' + errorMessage(e));
+    } finally { setPending(null); }
+  };
+  return (
+    <section class="settings-section" aria-labelledby="s-privacy">
+      <header><h2 id="s-privacy">Privacy</h2><p>Changes save immediately.</p></header>
+      <div class="settings-body">
+        <Switch
+          label="Show me on Jam Radar"
+          hint="Other musicians can find you as a suggested match. Turn off to be invisible to the radar; people can still open your profile by username."
+          checked={user.privacy.discoverable}
+          disabled={pending === 'discoverable'}
+          onChange={(v) => update('discoverable', v)}
+        />
+        <Switch
+          label="Show my region on my profile"
+          hint="Only a coarse region (e.g. Europe West) is ever stored. It's still used privately to estimate latency for matches."
+          checked={user.privacy.showRegion}
+          disabled={pending === 'showRegion'}
+          onChange={(v) => update('showRegion', v)}
+        />
+      </div>
+    </section>
+  );
+}
+
+function DeleteAccount() {
+  const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const close = () => { setOpen(false); setPw(''); setErr(null); };
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    if (!pw) { setErr('Enter your password to confirm.'); return; }
+    setBusy(true);
+    try {
+      await api.deleteAccount(pw);
+      me.value = null;
+      navigate('/', true);
+      toast('Your account has been deleted.');
+    } catch (x) {
+      setErr(x instanceof HttpError && (x.status === 401 || x.status === 403) ? 'That password is not correct.' : errorMessage(x));
+      setBusy(false);
+    }
+  };
+  return (
+    <section class="panel danger-zone settings-section" aria-labelledby="s-delete" style={{ marginTop: 'var(--s-6)' }}>
+      <header><h2 id="s-delete">Delete account</h2></header>
+      <div class="settings-body">
+        <p class="text-sm muted">Permanently removes your account and profile from Jamonline. Recordings stored in your browser are not affected; download any you want to keep.</p>
+        <div><Button variant="danger" icon="trash" onClick={() => setOpen(true)}>Delete account</Button></div>
+      </div>
+      <Dialog open={open} onClose={close} size="sm" title="Delete your account?" description="This is permanent. Enter your password to confirm."
+        footer={<><Button variant="ghost" onClick={close}>Keep account</Button><Button variant="danger" type="submit" form="del-form" loading={busy}>Delete permanently</Button></>}>
+        <form id="del-form" class="stack gap-4" onSubmit={submit} noValidate>
+          <Field label="Password" error={err}>
+            <Input type="password" autocomplete="current-password" value={pw} autofocus onInput={(e) => setPw(e.currentTarget.value)} />
+          </Field>
+        </form>
+      </Dialog>
+    </section>
+  );
+}

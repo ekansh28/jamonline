@@ -1,0 +1,13 @@
+{
+  "name": "@jam/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": { "preact": "^11.3.0", "@preact/signals": "^2.11.4", "@jam/protocol": "*" },
+  "devDependencies": { "vite": "^8.4.1", "typescript": "^7.0.2" }
+}

@@ -1,0 +1,67 @@
+import type {
+  ApiError, CreateRoomRequest, CreateRoomResponse, IceConfigResponse, JoinRoomRequest,
+  JoinRoomResponse, PublicUser, RoomSummary, SelfUser,
+} from '@jam/protocol';
+
+export class HttpError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
+}
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    // X-JO header: CSRF guard (server rejects mutating requests without it; cross-site forms cannot set it)
+    headers: body !== undefined ? { 'content-type': 'application/json', 'x-jo': '1' } : { 'x-jo': '1' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = data as Partial<ApiError>;
+    throw new HttpError(res.status, e.code ?? 'http_' + res.status, e.error ?? res.statusText);
+  }
+  return data as T;
+}
+
+export interface RoomFilters {
+  q?: string; mode?: string; genre?: string; skill?: string; language?: string; region?: string; instrument?: string;
+}
+export interface RadarMatch { user: PublicUser; score: number; reasons: string[]; regionDistance: number }
+export interface Band { id: string; name: string; description: string; members: { user: PublicUser; role: 'owner' | 'member' }[]; createdAt: number }
+export interface Rehearsal { id: string; bandId: string; title: string; startsAt: number; durationMin: number; roomId: string | null }
+export interface SessionHistoryItem { roomId: string; roomName: string; joinedAt: number; leftAt: number | null }
+export interface FriendEntry { user: PublicUser; status: 'friends' | 'incoming' | 'outgoing' }
+
+export const api = {
+  me: () => req<{ user: SelfUser | null }>('GET', '/api/me'),
+  register: (b: { handle: string; displayName: string; password: string }) => req<{ user: SelfUser }>('POST', '/api/auth/register', b),
+  login: (b: { handle: string; password: string }) => req<{ user: SelfUser }>('POST', '/api/auth/login', b),
+  logout: () => req<void>('POST', '/api/auth/logout', {}),
+  deleteAccount: (password: string) => req<void>('POST', '/api/me/delete', { password }),
+  updateProfile: (b: Partial<Omit<SelfUser, 'id' | 'handle' | 'createdAt'>>) => req<{ user: SelfUser }>('PATCH', '/api/me', b),
+  user: (handle: string) => req<{ user: PublicUser }>('GET', '/api/users/' + encodeURIComponent(handle)),
+
+  rooms: (f: RoomFilters = {}) => req<{ rooms: RoomSummary[] }>('GET', '/api/rooms?' + new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])),
+  room: (id: string) => req<{ room: RoomSummary }>('GET', '/api/rooms/' + encodeURIComponent(id)),
+  createRoom: (b: CreateRoomRequest) => req<CreateRoomResponse>('POST', '/api/rooms', b),
+  joinRoom: (id: string, b: JoinRoomRequest) => req<JoinRoomResponse>('POST', `/api/rooms/${encodeURIComponent(id)}/join`, b),
+  resolveInvite: (code: string) => req<{ room: RoomSummary }>('GET', '/api/invites/' + encodeURIComponent(code)),
+  ice: () => req<IceConfigResponse>('GET', '/api/ice'),
+
+  radar: () => req<{ matches: RadarMatch[] }>('GET', '/api/radar'),
+  friends: () => req<{ friends: FriendEntry[] }>('GET', '/api/friends'),
+  addFriend: (handle: string) => req<void>('POST', '/api/friends', { handle }),
+  removeFriend: (userId: string) => req<void>('DELETE', '/api/friends/' + userId),
+  block: (userId: string) => req<void>('POST', '/api/blocks', { userId }),
+  report: (b: { userId: string; roomId?: string; reason: string }) => req<void>('POST', '/api/reports', b),
+
+  bands: () => req<{ bands: Band[] }>('GET', '/api/bands'),
+  createBand: (b: { name: string; description: string }) => req<{ band: Band }>('POST', '/api/bands', b),
+  inviteToBand: (bandId: string, handle: string) => req<void>('POST', `/api/bands/${bandId}/members`, { handle }),
+  rehearsals: () => req<{ rehearsals: Rehearsal[] }>('GET', '/api/rehearsals'),
+  scheduleRehearsal: (b: { bandId: string; title: string; startsAt: number; durationMin: number }) => req<{ rehearsal: Rehearsal }>('POST', '/api/rehearsals', b),
+  history: () => req<{ sessions: SessionHistoryItem[] }>('GET', '/api/history'),
+};
