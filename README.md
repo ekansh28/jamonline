@@ -73,3 +73,7 @@ docs/             plan, architecture, performance, design, security, task tracke
 Browsers do not expose ASIO or input latency, most do not let you choose the audio buffer size, and
 no software beats the speed of light. The target is under 35 ms one-way between nearby musicians on
 wired connections; real-hardware and internet measurements have not been made yet.
+
+## Contributing and license
+
+Contributions welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Released under the [MIT License](LICENSE).
