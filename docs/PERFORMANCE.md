@@ -177,3 +177,21 @@ through Playwright (`PLAYWRIGHT_PATH` overrides the module location) with the fl
 `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --autoplay-policy=no-user-gesture-required --disable-features=WebRtcHideLocalIpsWithMdns`.
 CPU is measured as the summed utime + stime of all Chrome processes. Main-thread time comes from CDP
 `Performance.getMetrics` (TaskDuration).
+
+## 8. End-to-end (two browsers, localhost, headless Chrome fake devices)
+
+**Simulated, not real hardware or internet.** `node e2e/studio.e2e.mjs` against the production build
+served by the Worker under `wrangler dev --local` (re-run after the Workers port: 17/17, click → studio 214 ms, link → studio 445 ms; the table is the earlier Node-server run): two separate browser contexts (host logged in, guest with no account) in
+headless Chrome 158 with Chrome's fake audio device, both on one machine.
+
+| Metric | Result | Note |
+|---|---|---|
+| Guest join, click "Join jam" → studio visible | 151 ms | includes guest identity, ticket, AudioContext, mic |
+| Invite link opened → studio visible | 340 ms | includes page load and the one click |
+| Network RTT shown | 0–1 ms | loopback |
+| Estimated latency shown per musician | 70–97 ms | dominated by the headless fake output path (40 ms reported `baseLatency + outputLatency`) plus a 13–31 ms receive buffer; not representative of real devices |
+| Route / transport | Direct, low-latency (B) | after the first stats poll |
+| Checks passed | 17 / 17 | join, P2P link, remote meter, chat, metronome, BPM sync, read-only tempo for guests, recording notice, 3 stems saved, kick, leave |
+
+**Bundle sizes** (Vite production build): initial `index` chunk 34.9 kB (13.4 kB gzip); the studio
+route adds two chunks of 18.2 kB and 48.9 kB (uncompressed). Every page is its own lazy chunk.

@@ -1,0 +1,8 @@
+# Copy to .dev.vars for `wrangler dev` (never commit .dev.vars). In production use `wrangler secret put <NAME>`.
+# HMAC key for single-use room tickets. Any long random string: `openssl rand -base64 32`.
+SECRET=change-me-to-a-long-random-string
+# Optional: coturn REST credentials (also set TURN_URLS in wrangler.jsonc vars)
+# TURN_SECRET=
+# Optional: Cloudflare Realtime TURN (dashboard > Realtime > TURN > Create key)
+# CF_TURN_KEY_ID=
+# CF_TURN_KEY_API_TOKEN=

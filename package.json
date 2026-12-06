@@ -2,13 +2,20 @@
   "name": "jamonline",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/web", "apps/server", "packages/protocol"],
+  "workspaces": [
+    "apps/web",
+    "apps/worker",
+    "packages/protocol"
+  ],
   "scripts": {
-    "dev": "npm run dev -w apps/server & npm run dev -w apps/web",
+    "dev": "npm run dev -w apps/worker & npm run dev -w apps/web",
     "build": "npm run build -w apps/web",
-    "start": "npm run start -w apps/server",
-    "test": "npm test -w apps/server && npm test -w apps/web",
-    "typecheck": "tsc -p apps/web && tsc -p apps/server"
+    "start": "npm run build && npm run dev -w apps/worker",
+    "deploy": "npm run build && npm run deploy -w apps/worker",
+    "test": "npm test -w apps/worker && npm test -w apps/web",
+    "typecheck": "tsc -p apps/web && tsc -p apps/worker && tsc -p apps/worker/test"
   },
-  "engines": { "node": ">=22.18" }
+  "engines": {
+    "node": ">=22.18"
+  }
 }

@@ -90,8 +90,8 @@ describe('rooms', () => {
     assert.equal((await guest.post(`/api/rooms/${id}/join`, { invite: pw.body.inviteCode })).status, 200);
     assert.equal((await host.post(`/api/rooms/${id}/join`, {})).status, 200);
     // stored password is hashed
-    const row = s.jam.app.db.get<{ pw_hash: string }>('SELECT pw_hash FROM rooms WHERE id = ?', id)!;
-    assert.match(row.pw_hash, /^s1\$/);
+    const [row] = await s.sql<{ pw_hash: string }>(`SELECT pw_hash FROM rooms WHERE id = '${id}'`);
+    assert.match(row.pw_hash, /^p1\$\d+\$/);
 
     const priv = await host.post('/api/rooms', roomBody({ visibility: 'private' }));
     assert.equal((await guest.post(`/api/rooms/${priv.body.room.id}/join`, {})).body.code, 'invite_required');
@@ -155,7 +155,8 @@ describe('rooms', () => {
     const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), role: 'host', nonce: 'x' })).toString('base64url') + '.' + sig;
     await assert.rejects(new WsClient(`${s.wsBase}/ws?ticket=${forged}`).open(), /401/);
     await assert.rejects(new WsClient(`${s.wsBase}/ws`).open(), /401/);
-    await assert.rejects(new WsClient(`${s.wsBase}/nope`).open(), /404/);
+    // only /ws upgrades (other paths are answered by the static-assets layer without upgrading)
+    await assert.rejects(new WsClient(`${s.wsBase}/nope`).open(), /status (404|200)/);
     // cross-site WebSocket hijacking guard
     const j2 = (await host.post(`/api/rooms/${room.id}/join`, {})).body;
     await assert.rejects(new WsClient(`${s.wsBase}/ws?ticket=${encodeURIComponent(j2.ticket)}`, { origin: 'https://evil.example' }).open(), /403/);
@@ -190,12 +191,12 @@ describe('rooms', () => {
   });
 
   test('idle rooms become unlisted but survive', async () => {
-    const s2 = await start({ idleUnlistMs: 50, sweepMs: 30 });
+    const s2 = await start({ idleUnlistMs: 1000 });
     try {
       const c = await newUser(s2.base);
       const r = (await c.post('/api/rooms', roomBody())).body;
       assert.equal((await c.get('/api/rooms')).body.rooms.length, 1);
-      await sleep(150);
+      await sleep(1300);
       assert.equal((await c.get('/api/rooms')).body.rooms.length, 0);
       assert.equal((await c.get('/api/invites/' + r.inviteCode)).status, 200);
       const { w } = await joinWs(s2, c, r.room.id);

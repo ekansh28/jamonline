@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
-import { regionDistance } from '../src/social.ts';
+import { regionDistance } from '../src/radar.ts';
 import { Client, newUser, start, type TestServer } from './helpers.ts';
 
 let s: TestServer;
@@ -63,7 +63,7 @@ describe('social', () => {
     const [a, b] = [await newUser(s.base), await newUser(s.base)];
     assert.equal((await a.post('/api/reports', { userId: b.user.id, reason: 'x' })).status, 400);
     assert.equal((await a.post('/api/reports', { userId: b.user.id, roomId: 'abcdefghijkl', reason: 'Abusive chat' })).status, 204);
-    const row = s.jam.app.db.get<any>('SELECT * FROM reports WHERE target_id = ?', b.user.id);
+    const [row] = await s.sql<any>(`SELECT * FROM reports WHERE target_id = '${b.user.id}'`);
     assert.equal(row.reporter_id, a.user.id);
     assert.equal(row.reason, 'Abusive chat');
   });

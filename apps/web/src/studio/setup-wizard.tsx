@@ -195,7 +195,7 @@ function StepNetwork() {
   return (
     <>
       <h2 class="step-title">Network check</h2>
-      <p class="muted">For jamming, a wired Ethernet connection matters more than raw speed. Wi-Fi adds jitter that forces bigger buffers. Jam audio uses about 0.2 Mbit/s up and down per other musician.</p>
+      <p class="muted">For jamming, a wired Ethernet connection matters more than raw speed. Wi-Fi adds jitter that forces bigger buffers. Jam audio uses roughly 0.2–0.35 Mbit/s up and down per other musician (more people, more upload).</p>
       {busy && <p aria-busy="true">Checking…</p>}
       {res && (
         <ul class="checklist">

@@ -29,7 +29,7 @@ describe('auth', () => {
 
     // the raw token is never stored
     const token = c.cookie.split('=')[1];
-    const rows = s.jam.app.db.all<{ token_hash: string }>('SELECT token_hash FROM sessions');
+    const rows = await s.sql<{ token_hash: string }>('SELECT token_hash FROM sessions');
     assert.ok(rows.every((x) => x.token_hash !== token && x.token_hash.length === 64));
 
     const dup = await new Client(s.base).post('/api/auth/register', { handle: 'carol_1', displayName: 'X', password: 'a-strong-password' });
@@ -158,12 +158,11 @@ describe('auth', () => {
     assert.equal(del.status, 204);
     assert.equal((await w.waitClose()).code, 4002);
     assert.deepEqual((await a.get('/api/me')).body, { user: null });
-    const db = s.jam.app.db;
     const id = a.user.id;
     for (const [t, col] of [['users', 'id'], ['sessions', 'user_id'], ['friend_requests', 'from_id'], ['friend_requests', 'to_id'], ['band_members', 'user_id'], ['history', 'user_id']]) {
-      assert.equal(db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t} WHERE ${col} = ?`, id)!.n, 0, `${t}.${col}`);
+      assert.equal((await s.sql<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t} WHERE ${col} = '${id}'`))[0].n, 0, `${t}.${col}`);
     }
-    assert.equal(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM bands WHERE id = ?', band.body.band.id)!.n, 0);
+    assert.equal((await s.sql<{ n: number }>(`SELECT COUNT(*) AS n FROM bands WHERE id = '${band.body.band.id}'`))[0].n, 0);
     assert.equal((await b.get('/api/friends')).body.friends.length, 0);
     const login = await new Client(s.base).post('/api/auth/login', { handle: a.user.handle, password: 'longpassword-123' });
     assert.equal(login.status, 401);

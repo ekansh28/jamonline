@@ -1,0 +1,181 @@
+import {
+  GENRES, INSTRUMENTS, LIMITS, REGIONS,
+  type CreateRoomResponse, type JoinRoomResponse, type RoomSummary,
+} from '@jam/protocol';
+import { b64url, hashSecret, newId, randomBytes, safeEq, verifySecret } from './crypto.ts';
+import { Db, ROOM_COLS, type RoomRow } from './db.ts';
+import { log, type Env } from './env.ts';
+import { HttpError, noGuest, type AuthedCtx, type Ctx, type Router } from './http.ts';
+import { limit } from './ratelimit.ts';
+import { issueTicket } from './tickets.ts';
+import * as v from './validate.ts';
+
+const MODES = ['live', 'studio', 'interval'] as const;
+const VISIBILITIES = ['public', 'private'] as const;
+const SKILLS = ['beginner', 'intermediate', 'advanced', 'pro'] as const;
+const ROOM_PASSWORD = { min: 4, max: 200 };
+
+export function roomStub(env: Env, roomId: string) {
+  return env.ROOM.get(env.ROOM.idFromName(roomId));
+}
+
+export function getRoom(db: Db, id: string) {
+  return db.get<RoomRow>(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, id);
+}
+
+/** Summary from the D1 row; live fields (occupancy, host, lock, tempo) are mirrored there by the Room DO. */
+export function summary(row: RoomRow): RoomSummary {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    mode: row.mode as RoomSummary['mode'],
+    visibility: row.visibility as RoomSummary['visibility'],
+    hasPassword: !!row.pw_hash,
+    genre: row.genre as RoomSummary['genre'],
+    skill: row.skill as RoomSummary['skill'],
+    language: row.language,
+    region: row.region as RoomSummary['region'],
+    capacity: row.capacity,
+    occupancy: row.occupancy,
+    hostName: row.occupancy > 0 && row.live_host ? row.live_host : row.creator_name,
+    locked: !!row.locked,
+    bpm: row.bpm,
+    timeSig: [row.ts_num, row.ts_den],
+    createdAt: row.created_at,
+  };
+}
+
+export function roomRoutes(r: Router) {
+  r.public('GET', '/api/rooms', async (ctx: Ctx) => {
+    const q = ctx.query;
+    // Listed = occupied, or active within IDLE_UNLIST_MS (idle rooms drop out of the listing but survive).
+    const where = ["visibility = 'public'", '(occupancy > 0 OR last_active_at >= ?)'];
+    const params: (string | number)[] = [Date.now() - ctx.cfg.idleUnlistMs];
+    const name = q.get('q');
+    if (name) {
+      const s = v.text(name, 'q', { max: LIMITS.roomName.max });
+      if (s) { where.push("name LIKE ? ESCAPE '\\'"); params.push('%' + s.replace(/[\\%_]/g, (m) => '\\' + m) + '%'); }
+    }
+    const eq = (key: string, col: string, list: readonly string[]) => {
+      const val = q.get(key);
+      if (val) { where.push(`${col} = ?`); params.push(v.oneOf(val, list, key)); }
+    };
+    eq('mode', 'mode', MODES);
+    eq('genre', 'genre', GENRES);
+    eq('skill', 'skill', SKILLS);
+    eq('region', 'region', REGIONS);
+    const lang = q.get('language');
+    if (lang) { where.push('language = ?'); params.push(v.language(lang)!); }
+    const instrument = q.get('instrument') ? v.oneOf(q.get('instrument'), INSTRUMENTS, 'instrument') : null;
+    if (instrument) {
+      // musicians currently in the room playing this instrument
+      where.push('occupancy > 0 AND EXISTS (SELECT 1 FROM json_each(rooms.live_instruments) WHERE json_each.value = ?)');
+      params.push(instrument);
+    }
+    const rows = await new Db(ctx.env.DB).all<RoomRow>(
+      `SELECT ${ROOM_COLS} FROM rooms WHERE ${where.join(' AND ')} ORDER BY occupancy DESC, created_at DESC LIMIT 100`, ...params);
+    return { rooms: rows.map(summary) };
+  });
+
+  r.public('GET', '/api/rooms/:id', async (ctx) => {
+    const row = await getRoom(new Db(ctx.env.DB), ctx.params.id);
+    if (!row) throw new HttpError(404, 'not_found', 'Room not found');
+    return { room: summary(row) };
+  });
+
+  r.public('GET', '/api/invites/:code', async (ctx) => {
+    const code = ctx.params.code;
+    const row = /^[A-Za-z0-9_-]{10,64}$/.test(code)
+      ? await new Db(ctx.env.DB).get<RoomRow>(`SELECT ${ROOM_COLS} FROM rooms WHERE invite_code = ?`, code)
+      : undefined;
+    if (!row) throw new HttpError(404, 'not_found', 'Invite not found');
+    return { room: summary(row) };
+  });
+
+  r.authed('POST', '/api/rooms', async (ctx) => {
+    noGuest(ctx);
+    if (!(await limit(ctx.env, 'roomCreate', ctx.user.id))) throw new HttpError(429, 'rate_limited', 'You are creating rooms too quickly');
+    const b = v.body(ctx.body);
+    const name = v.text(b.name, 'name', LIMITS.roomName);
+    const description = v.optText(b.description, 'description', { max: LIMITS.roomDesc.max, multiline: true }) ?? '';
+    const mode = v.oneOf(b.mode, MODES, 'mode');
+    const visibility = v.oneOf(b.visibility, VISIBILITIES, 'visibility');
+    const capacity = v.int(b.capacity, 'capacity', LIMITS.capacity.min, LIMITS.capacity.max);
+    let password: string | null = null;
+    if (b.password !== undefined && b.password !== null && b.password !== '') {
+      if (typeof b.password !== 'string' || b.password.length < ROOM_PASSWORD.min || b.password.length > ROOM_PASSWORD.max) {
+        v.bad(`password must be ${ROOM_PASSWORD.min}-${ROOM_PASSWORD.max} characters`, 'invalid_password');
+      }
+      password = b.password;
+    }
+    const genre = v.optNullableOneOf(b.genre, GENRES, 'genre') ?? null;
+    const skill = v.optNullableOneOf(b.skill, SKILLS, 'skill') ?? null;
+    const language = v.language(b.language) ?? null;
+    const region = v.optNullableOneOf(b.region, REGIONS, 'region') ?? null;
+    const bpm = b.bpm === undefined ? 120 : v.bpm(b.bpm);
+    const ts = b.timeSig === undefined ? [4, 4] : v.timeSig(b.timeSig);
+    const intervalBars = b.intervalBars === undefined ? 4 : v.int(b.intervalBars, 'intervalBars', 1, 16);
+    const pwHash = password ? await hashSecret(password, ctx.cfg.pbkdf2Iterations) : null;
+    const id = newId(9);
+    const invite = b64url(randomBytes(12)); // 16 chars, 96 bits
+    const now = Date.now();
+    const db = new Db(ctx.env.DB);
+    await db.run(
+      `INSERT INTO rooms (id, name, description, mode, visibility, pw_hash, capacity, genre, skill, language, region, bpm, ts_num, ts_den,
+        interval_bars, locked, invite_code, creator_id, creator_name, created_at, last_active_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      id, name, description, mode, visibility, pwHash, capacity, genre, skill, language, region, bpm, ts[0], ts[1],
+      intervalBars, invite, ctx.user.id, ctx.user.display_name, now, now,
+    );
+    log(ctx.env, { msg: 'room_create', room: id, visibility });
+    ctx.status = 201;
+    const res: CreateRoomResponse = { room: summary((await getRoom(db, id))!), inviteCode: invite };
+    return res;
+  });
+
+  // Lets the creator or a current host/mod re-fetch the invite code (e.g. after host handover).
+  r.authed('GET', '/api/rooms/:id/invite', async (ctx) => {
+    const row = await getRoom(new Db(ctx.env.DB), ctx.params.id);
+    if (!row) throw new HttpError(404, 'not_found', 'Room not found');
+    if (row.creator_id !== ctx.user.id) {
+      const role = row.occupancy > 0 ? await roomStub(ctx.env, row.id).roleOf(row.id, ctx.user.id) : null;
+      if (role !== 'host' && role !== 'mod') throw new HttpError(403, 'forbidden', 'Only the host can see the invite');
+    }
+    return { inviteCode: row.invite_code };
+  });
+
+  r.authed('POST', '/api/rooms/:id/join', async (ctx: AuthedCtx) => {
+    const user = ctx.user;
+    if (!(await limit(ctx.env, 'join', user.id)) || !(await limit(ctx.env, 'join', 'ip:' + ctx.ip))) {
+      throw new HttpError(429, 'rate_limited', 'Too many join attempts');
+    }
+    const b = v.body(ctx.body);
+    if (b.password !== undefined && b.password !== null && (typeof b.password !== 'string' || b.password.length > ROOM_PASSWORD.max)) v.bad('password must be a string');
+    if (b.invite !== undefined && b.invite !== null && (typeof b.invite !== 'string' || b.invite.length > 64)) v.bad('invite must be a string');
+    if (b.asSpectator !== undefined) v.bool(b.asSpectator, 'asSpectator');
+    const row = await getRoom(new Db(ctx.env.DB), ctx.params.id);
+    if (!row) throw new HttpError(404, 'not_found', 'Room not found');
+
+    // Access (password / invite-only). Users already in the room or holding a host/mod reconnect
+    // reservation bypass it; the Room DO decides that, so we only pass the verdict along.
+    const inviteOk = typeof b.invite === 'string' && b.invite.length > 0 && safeEq(b.invite, row.invite_code);
+    let access: { status: number; code: string; message: string } | null = null;
+    if (!inviteOk && row.creator_id !== user.id) {
+      if (row.pw_hash) {
+        if (typeof b.password !== 'string' || !b.password) access = { status: 403, code: 'password_required', message: 'This room needs a password' };
+        else if (!(await verifySecret(b.password, row.pw_hash))) access = { status: 403, code: 'bad_password', message: 'Wrong room password' };
+      } else if (row.visibility === 'private') {
+        access = { status: 403, code: 'invite_required', message: 'This room is invite-only' };
+      }
+    }
+    const admit = await roomStub(ctx.env, row.id).admit({ roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access });
+    if (!admit.ok) throw new HttpError(admit.status, admit.code, admit.message);
+    const res: JoinRoomResponse = {
+      ticket: await issueTicket(ctx.env.SECRET, ctx.cfg.ticketTtlMs, user.id, row.id, admit.role),
+      wsUrl: '/ws',
+      room: summary(row),
+    };
+    return res;
+  });
+}

@@ -1,5 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Config } from './config.ts';
+import type { Config, Env } from './env.ts';
 import type { UserRow } from './db.ts';
 
 export class HttpError extends Error {
@@ -13,10 +12,12 @@ export class HttpError extends Error {
 }
 
 export interface Ctx {
-  req: IncomingMessage;
-  res: ServerResponse;
+  env: Env;
+  cfg: Config;
+  exec: ExecutionContext;
+  request: Request;
+  url: URL;
   method: string;
-  path: string;
   params: Record<string, string>;
   query: URLSearchParams;
   ip: string;
@@ -24,6 +25,8 @@ export interface Ctx {
   user: UserRow | null;
   /** response status for non-empty results (default 200) */
   status: number;
+  /** extra response headers (set-cookie) */
+  headers: Headers;
 }
 
 /** Ctx after the router has enforced authentication. */
@@ -75,7 +78,7 @@ function split(p: string): string[] {
   return p.split('/').filter(Boolean);
 }
 
-export function parseCookies(header: string | undefined): Record<string, string> {
+export function parseCookies(header: string | null): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
   for (const part of header.split(';')) {
@@ -88,33 +91,32 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return out;
 }
 
-export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
+/** Client IP: Cloudflare's CF-Connecting-IP (cannot be spoofed through Cloudflare). With TRUST_PROXY=1
+ *  (another proxy in front), the right-most X-Forwarded-For entry instead. */
+export function clientIp(req: Request, trustProxy: boolean): string {
   if (trustProxy) {
-    const xff = req.headers['x-forwarded-for'];
-    const v = Array.isArray(xff) ? xff.join(',') : xff;
+    const v = req.headers.get('x-forwarded-for');
     if (v) {
-      // The right-most entry is the one appended by our own (trusted) proxy;
-      // left-most entries are client-controlled and spoofable.
       const parts = v.split(',').map((s) => s.trim()).filter(Boolean);
       if (parts.length) return parts[parts.length - 1];
     }
   }
-  return req.socket.remoteAddress ?? 'unknown';
+  return req.headers.get('cf-connecting-ip') ?? 'unknown';
 }
 
 /** Host as the client saw it (for Origin comparison). */
-export function requestHost(req: IncomingMessage, trustProxy: boolean): string | undefined {
+export function requestHost(req: Request, trustProxy: boolean): string {
   if (trustProxy) {
-    const fh = req.headers['x-forwarded-host'];
-    if (typeof fh === 'string' && fh) return fh.split(',')[0].trim();
+    const fh = req.headers.get('x-forwarded-host');
+    if (fh) return fh.split(',')[0].trim();
   }
-  return req.headers.host;
+  return req.headers.get('host') ?? new URL(req.url).host;
 }
 
 /** True when there is no Origin header, or it matches the request host. */
-export function originOk(req: IncomingMessage, trustProxy: boolean): boolean {
-  const origin = req.headers.origin;
-  if (origin === undefined) return true;
+export function originOk(req: Request, trustProxy: boolean): boolean {
+  const origin = req.headers.get('origin');
+  if (origin === null) return true;
   try {
     return new URL(origin).host === requestHost(req, trustProxy);
   } catch {
@@ -122,38 +124,44 @@ export function originOk(req: IncomingMessage, trustProxy: boolean): boolean {
   }
 }
 
-export async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknown> {
-  const len = req.headers['content-length'];
-  if (len !== undefined && Number(len) > limit) throw new HttpError(413, 'body_too_large', 'Request body too large');
-  const chunks: Buffer[] = [];
+export async function readJsonBody(req: Request, limit: number): Promise<unknown> {
+  const len = req.headers.get('content-length');
+  if (len !== null && Number(len) > limit) throw new HttpError(413, 'body_too_large', 'Request body too large');
+  if (!req.body) return undefined;
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
   let total = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    total += chunk.length;
-    if (total > limit) throw new HttpError(413, 'body_too_large', 'Request body too large');
-    chunks.push(chunk);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) { void reader.cancel(); throw new HttpError(413, 'body_too_large', 'Request body too large'); }
+    chunks.push(value);
   }
   if (total === 0) return undefined;
-  const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+  const ct = (req.headers.get('content-type') ?? '').toLowerCase();
   if (!ct.startsWith('application/json')) throw new HttpError(415, 'unsupported_media_type', 'Expected application/json');
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(new TextDecoder().decode(buf));
   } catch {
     throw new HttpError(400, 'bad_json', 'Malformed JSON body');
   }
 }
 
-export function sendJson(res: ServerResponse, status: number, body: unknown) {
-  const data = JSON.stringify(body);
-  res.statusCode = status;
-  res.setHeader('content-type', 'application/json; charset=utf-8');
-  res.setHeader('content-length', Buffer.byteLength(data));
-  res.end(data);
+export function json(status: number, body: unknown, headers?: Headers): Response {
+  const h = headers ?? new Headers();
+  h.set('content-type', 'application/json; charset=utf-8');
+  return new Response(JSON.stringify(body), { status, headers: h });
 }
 
-export function sendError(res: ServerResponse, status: number, code: string, error: string) {
-  sendJson(res, status, { error, code });
+export function errorResponse(status: number, code: string, error: string): Response {
+  return json(status, { error, code });
 }
 
+// Keep in sync with apps/web/public/_headers (which covers the static assets).
 export const CSP = [
   "default-src 'self'",
   "connect-src 'self' ws: wss:",
@@ -168,33 +176,25 @@ export const CSP = [
   "object-src 'none'",
 ].join('; ');
 
-export function setSecurityHeaders(res: ServerResponse, config: Config) {
-  res.setHeader('Content-Security-Policy', CSP);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'microphone=(self), midi=(self), camera=(), geolocation=(), payment=(), usb=()');
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-  res.setHeader('X-Frame-Options', 'DENY');
-  if (config.cookieSecure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-}
+export const SECURITY_HEADERS: [string, string][] = [
+  ['Content-Security-Policy', CSP],
+  ['X-Content-Type-Options', 'nosniff'],
+  ['Referrer-Policy', 'strict-origin-when-cross-origin'],
+  ['Permissions-Policy', 'microphone=(self), midi=(self), camera=(), geolocation=(), payment=(), usb=()'],
+  ['Cross-Origin-Opener-Policy', 'same-origin'],
+  ['Cross-Origin-Embedder-Policy', 'require-corp'],
+  ['Cross-Origin-Resource-Policy', 'same-origin'],
+  ['X-Frame-Options', 'DENY'],
+];
 
-/** Truncate an IP for logging: zero last IPv4 octet, keep first 3 IPv6 hextets. */
-export function truncateIp(ip: string): string {
-  const v4 = ip.replace(/^::ffff:/, '');
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return v4.replace(/\.\d+$/, '.0');
-  if (ip.includes(':')) return ip.split(':').slice(0, 3).join(':') + '::';
-  return 'unknown';
+/** Returns a copy of `res` with the security headers set (existing values win). */
+export function withSecurityHeaders(res: Response, https: boolean): Response {
+  if (res.status === 101) return res;
+  const out = new Response(res.body, res);
+  for (const [k, v] of SECURITY_HEADERS) if (!out.headers.has(k)) out.headers.set(k, v);
+  if (https && !out.headers.has('Strict-Transport-Security')) out.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  return out;
 }
-
-export function makeLogger(enabled: boolean) {
-  return (entry: Record<string, unknown>) => {
-    if (!enabled) return;
-    process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n');
-  };
-}
-export type Logger = ReturnType<typeof makeLogger>;
 
 /** Guests (one-click invite identities) may join rooms, chat, block and report, nothing else. */
 export function noGuest(ctx: AuthedCtx) {

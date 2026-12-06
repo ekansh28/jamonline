@@ -1,5 +1,5 @@
 // End-to-end: two musicians (separate browser contexts, fake audio devices) join a Live Jam room on the
-// production build served by the real server. Verifies signaling, P2P audio link, remote meter activity,
+// production build served by the Worker (wrangler dev). Verifies signaling, P2P audio link, remote meter activity,
 // chat, metronome, local recording and leave. Run: node e2e/studio.e2e.mjs [baseUrl]
 import { mkdirSync } from 'node:fs';
 const PW = process.env.PLAYWRIGHT_PATH ?? '/opt/node22/lib/node_modules/playwright/index.mjs';
