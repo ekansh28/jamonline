@@ -196,3 +196,32 @@ describe('auth rate limit', () => {
     } finally { await s3.close(); }
   });
 });
+
+test('guest one-click identity: can join via invite, cannot create rooms or use social', async () => {
+  const srv = s;
+  {
+    const host = new Client(srv.base);
+    await host.post('/api/auth/register', { handle: 'hostg', displayName: 'Host', password: 'correct horse battery' });
+    const cr = await host.post('/api/rooms', { name: 'Guest room', mode: 'live', visibility: 'private', capacity: 4 });
+    const guest = new Client(srv.base);
+    const g = await guest.post('/api/auth/guest', { displayName: 'Sam' });
+    assert.equal(g.status, 201);
+    assert.equal(g.body.user.guest, true);
+    assert.equal(g.body.user.displayName, 'Sam');
+    assert.ok(g.body.user.handle.startsWith('guest_'));
+    const j = await guest.post(`/api/rooms/${cr.body.room.id}/join`, { invite: cr.body.inviteCode });
+    assert.equal(j.status, 200);
+    assert.ok(j.body.ticket);
+    const c = await guest.post('/api/rooms', { name: 'Nope', mode: 'live', visibility: 'public', capacity: 4 });
+    assert.equal(c.status, 403);
+    assert.equal(c.body.code, 'guest_forbidden');
+    assert.equal((await guest.post('/api/friends', { handle: 'hostg' })).status, 403);
+    assert.equal((await guest.get('/api/friends')).status, 200);
+    // guest cannot log in with a password
+    const l = await new Client(srv.base).post('/api/auth/login', { handle: g.body.user.handle, password: '!guest' });
+    assert.equal(l.status, 401);
+    // not discoverable on radar
+    const radar = await host.get('/api/radar');
+    assert.ok(!radar.body.matches.some((m: { user: { id: string } }) => m.user.id === g.body.user.id));
+  }
+});

@@ -8,7 +8,7 @@ import {
 import { hashSecret, verifySecret } from './auth.ts';
 import type { AppCtx } from './context.ts';
 import type { RoomRow } from './db.ts';
-import { HttpError, type AuthedCtx, type Router } from './http.ts';
+import { HttpError, type AuthedCtx, type Router, noGuest } from './http.ts';
 import { newId } from './ids.ts';
 import type { Tickets } from './tickets.ts';
 import * as v from './validate.ts';
@@ -240,6 +240,7 @@ export class Rooms {
     });
 
     r.authed('POST', '/api/rooms', async (ctx) => {
+      noGuest(ctx);
       if (!limiter.take('roomCreate:' + ctx.user.id, config.rates.roomCreate)) {
         throw new HttpError(429, 'rate_limited', 'You are creating rooms too quickly');
       }

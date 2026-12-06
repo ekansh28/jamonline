@@ -3,12 +3,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { GENRES, INSTRUMENTS, LIMITS, REGIONS, type PublicUser, type SelfUser } from '@jam/protocol';
 import type { AppCtx } from './context.ts';
 import type { UserRow } from './db.ts';
-import { HttpError, parseCookies, type AuthedCtx, type Ctx, type Router } from './http.ts';
+import { HttpError, parseCookies, type AuthedCtx, type Ctx, type Router, noGuest } from './http.ts';
 import { newId } from './ids.ts';
 import * as v from './validate.ts';
 
 export const SESSION_COOKIE = 'jo_sid';
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+const GUEST_TTL_MS = 24 * 3600 * 1000;
 const MAX_SESSIONS_PER_USER = 20;
 const RESERVED_HANDLES = new Set(['admin', 'root', 'system', 'moderator', 'jamonline', 'support', 'staff', 'api']);
 
@@ -74,10 +75,11 @@ export function toSelfUser(u: UserRow): SelfUser {
     ...toPublicUser(u),
     region: (u.region as SelfUser['region']) ?? null, // owner always sees their own region
     privacy: { showRegion: !!u.show_region, discoverable: !!u.discoverable },
+    guest: !!u.is_guest,
   };
 }
 
-export const USER_COLS = 'id, handle, display_name, pw_hash, instruments, genres, skill, region, bio, influences, looking_for_band, equipment, availability, show_region, discoverable, created_at';
+export const USER_COLS = 'id, handle, display_name, pw_hash, instruments, genres, skill, region, bio, influences, looking_for_band, equipment, availability, show_region, discoverable, created_at, is_guest';
 
 // ---------- sessions ----------
 
@@ -114,18 +116,18 @@ export class Auth {
     return row ?? null;
   }
 
-  private startSession(res: ServerResponse, userId: string) {
+  private startSession(res: ServerResponse, userId: string, ttl = SESSION_TTL_MS) {
     const token = randomBytes(32).toString('base64url');
     const now = Date.now();
     const db = this.app.db;
-    db.run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)', sha256(token), userId, now, now + SESSION_TTL_MS);
+    db.run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)', sha256(token), userId, now, now + ttl);
     db.run('DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?', userId, now);
     db.run(
       `DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN
        (SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?)`,
       userId, userId, MAX_SESSIONS_PER_USER,
     );
-    res.appendHeader('set-cookie', this.cookie(token, SESSION_TTL_MS / 1000));
+    res.appendHeader('set-cookie', this.cookie(token, ttl / 1000));
   }
 
   private cookie(value: string, maxAgeSec: number): string {
@@ -142,6 +144,8 @@ export class Auth {
 
   sweepSessions() {
     this.app.db.run('DELETE FROM sessions WHERE expires_at <= ?', Date.now());
+    // Guests are throwaway identities: remove them (and their history) once their session window is over.
+    this.app.db.run('DELETE FROM users WHERE is_guest = 1 AND created_at <= ?', Date.now() - GUEST_TTL_MS - 3600_000);
   }
 
   private authLimit(ctx: Ctx) {
@@ -178,6 +182,21 @@ export class Auth {
       return { user: toSelfUser(this.userById(id)!) };
     });
 
+    // One-click join: a named guest identity with a 24 h session. Guests can join rooms (by invite or
+    // public listing) but cannot create rooms, appear in discovery, or use social features.
+    r.public('POST', '/api/auth/guest', async (ctx) => {
+      this.authLimit(ctx);
+      if (ctx.user) return { user: toSelfUser(ctx.user) };
+      const b = v.body(ctx.body);
+      const displayName = v.text(typeof b.displayName === 'string' && b.displayName.trim() ? b.displayName : 'Guest musician', 'displayName', LIMITS.displayName);
+      const id = newId();
+      const handle = 'guest_' + randomBytes(6).toString('hex');
+      db.run('INSERT INTO users (id, handle, display_name, pw_hash, discoverable, show_region, is_guest, created_at) VALUES (?, ?, ?, ?, 0, 0, 1, ?)', id, handle, displayName, '!guest', Date.now());
+      this.startSession(ctx.res, id, GUEST_TTL_MS);
+      ctx.status = 201;
+      return { user: toSelfUser(this.userById(id)!) };
+    });
+
     r.public('POST', '/api/auth/login', async (ctx) => {
       this.authLimit(ctx);
       const b = v.body(ctx.body);
@@ -199,6 +218,7 @@ export class Auth {
     });
 
     r.authed('PATCH', '/api/me', (ctx) => {
+      noGuest(ctx);
       const b = v.body(ctx.body);
       const sets: string[] = [];
       const vals: (string | number | null)[] = [];

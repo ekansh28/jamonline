@@ -34,10 +34,6 @@ export default function Studio({ params }: { params: Record<string, string> }) {
     return () => { session.leave(); };
   }, [id]);
 
-  useEffect(() => {
-    if (meLoaded.value && !me.value) navigate('/login?next=' + encodeURIComponent(location.pathname + location.search), true);
-  }, [meLoaded.value, me.value]);
-
   useEffect(() => { document.title = (summary?.name ?? 'Studio') + ' · Jamonline'; }, [summary]);
 
   const st = session.status.value;
@@ -61,9 +57,16 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
   const needsPw = summary?.hasPassword && !invite;
   const ended = s.status.value === 'ended';
 
+  const signedIn = !!me.value;
+  const guestName = useSignal(localStorage.getItem('jam.guestName') ?? '');
   const join = (asSpectator: boolean) => {
     if (needsPw && !pw.value && !asSpectator) return;
-    s.join({ invite, password: pw.value || undefined, asSpectator });
+    const name = guestName.value.trim();
+    const prepare = signedIn ? undefined : async () => {
+      if (name) localStorage.setItem('jam.guestName', name);
+      me.value = (await api.guest(name || 'Guest musician')).user;
+    };
+    s.join({ invite, password: pw.value || undefined, asSpectator }, prepare);
   };
 
   return (
@@ -99,6 +102,12 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
               <Button size="sm" variant="ghost" href={'/setup?next=' + encodeURIComponent(location.pathname + location.search)}>{prefs.setupDone ? 'Change' : 'Set up audio'}</Button>
             </div>
 
+            {meLoaded.value && !signedIn && (
+              <Field label="Your name" hint={<>Joining as a guest, no account needed. <a href={'/login?next=' + encodeURIComponent(location.pathname + location.search)}>Log in</a> instead.</>}>
+                <Input autocomplete="nickname" maxLength={40} placeholder="Guest musician" value={guestName.value}
+                  onInput={(e) => (guestName.value = (e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && join(false)} />
+              </Field>
+            )}
             {needsPw && (
               <Field label="Room password">
                 <Input type="password" autocomplete="off" value={pw.value} onInput={(e) => (pw.value = (e.target as HTMLInputElement).value)}
@@ -108,7 +117,7 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
             {err && <Alert tone={ended ? 'info' : 'danger'} live>{err}</Alert>}
             <div class="lobby-actions">
               <Button variant="primary" size="lg" icon="headphones" loading={busy} disabled={!!needsPw && !pw.value} onClick={() => join(false)}>
-                {ended ? 'Rejoin session' : 'Enter studio'}
+                {ended ? 'Rejoin session' : signedIn ? 'Enter studio' : 'Join jam'}
               </Button>
               <Button variant="ghost" onClick={() => join(true)} disabled={busy}>Join as listener</Button>
             </div>
@@ -337,7 +346,9 @@ function InviteBox({ s }: { s: JamSession }) {
       <div class="invite-row">
         <input class="mono" readOnly value={url} aria-label="Invite link" onFocus={(e) => (e.target as HTMLInputElement).select()} />
         <IconButton icon="copy" label="Copy invite link" onClick={() => navigator.clipboard.writeText(url).then(() => toast.success('Invite link copied'))} />
+        {'share' in navigator && <IconButton icon="external" label="Share invite link" onClick={() => navigator.share({ title: s.summary.value?.name ?? 'Jam', text: 'Join my jam on Jamonline', url }).catch(() => {})} />}
       </div>
+      <p class="invite-hint">Anyone with this link can join in one click, no account needed.</p>
     </div>
   );
 }

@@ -43,6 +43,8 @@ export interface PublicUser {
 export interface SelfUser extends PublicUser {
   // private fields only returned to the owner
   privacy: { showRegion: boolean; discoverable: boolean };
+  /** Guest identity from one-click invite join: no password, 24 h, cannot create rooms or use social features. */
+  guest?: boolean;
 }
 
 export interface RoomSummary {

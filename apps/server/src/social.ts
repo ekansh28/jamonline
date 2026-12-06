@@ -2,7 +2,7 @@ import type { Instrument, PublicUser, Region } from '@jam/protocol';
 import { toPublicUser, USER_COLS, type Auth } from './auth.ts';
 import type { AppCtx } from './context.ts';
 import type { UserRow } from './db.ts';
-import { HttpError, type AuthedCtx, type Router } from './http.ts';
+import { HttpError, type AuthedCtx, type Router, noGuest } from './http.ts';
 import { newId } from './ids.ts';
 import * as v from './validate.ts';
 
@@ -150,6 +150,7 @@ export class Social {
     });
 
     r.authed('POST', '/api/friends', (ctx) => {
+      noGuest(ctx);
       const b = v.body(ctx.body);
       const h = v.handle(b.handle);
       const u = this.auth.userByHandle(h);
@@ -162,6 +163,7 @@ export class Social {
     });
 
     r.authed('DELETE', '/api/friends/:userId', (ctx) => {
+      noGuest(ctx);
       const id = v.id(ctx.params.userId, 'userId');
       db.run('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)', ctx.user.id, id, id, ctx.user.id);
       return undefined;
@@ -208,6 +210,7 @@ export class Social {
     });
 
     r.authed('POST', '/api/bands', (ctx) => {
+      noGuest(ctx);
       const b = v.body(ctx.body);
       const name = v.text(b.name, 'name', { min: 2, max: 60 });
       const description = v.optText(b.description, 'description', { max: 500, multiline: true }) ?? '';
@@ -224,6 +227,7 @@ export class Social {
     });
 
     r.authed('POST', '/api/bands/:id/members', (ctx) => {
+      noGuest(ctx);
       const band = db.get<{ owner_id: string }>('SELECT owner_id FROM bands WHERE id = ?', ctx.params.id);
       if (!band) throw new HttpError(404, 'not_found', 'Band not found');
       if (band.owner_id !== ctx.user.id) throw new HttpError(403, 'forbidden', 'Only the band owner can add members');
@@ -246,6 +250,7 @@ export class Social {
     });
 
     r.authed('POST', '/api/rehearsals', (ctx: AuthedCtx) => {
+      noGuest(ctx);
       const b = v.body(ctx.body);
       const bandId = v.id(b.bandId, 'bandId');
       if (!db.get('SELECT 1 FROM band_members WHERE band_id = ? AND user_id = ?', bandId, ctx.user.id)) {
@@ -271,6 +276,7 @@ export class Social {
 
     // ----- radar -----
     r.authed('GET', '/api/radar', (ctx) => {
+      noGuest(ctx);
       const me = ctx.user;
       const candidates = db.all<UserRow>(
         `SELECT ${USER_COLS} FROM users WHERE discoverable = 1 AND id != ?

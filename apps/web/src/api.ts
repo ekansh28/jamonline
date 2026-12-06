@@ -38,6 +38,7 @@ export interface FriendEntry { user: PublicUser; status: 'friends' | 'incoming' 
 export const api = {
   me: () => req<{ user: SelfUser | null }>('GET', '/api/me'),
   register: (b: { handle: string; displayName: string; password: string }) => req<{ user: SelfUser }>('POST', '/api/auth/register', b),
+  guest: (displayName: string) => req<{ user: SelfUser }>('POST', '/api/auth/guest', { displayName }),
   login: (b: { handle: string; password: string }) => req<{ user: SelfUser }>('POST', '/api/auth/login', b),
   logout: () => req<void>('POST', '/api/auth/logout', {}),
   deleteAccount: (password: string) => req<void>('POST', '/api/me/delete', { password }),

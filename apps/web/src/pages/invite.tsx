@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, HttpError } from '../api.ts';
-import { me, meLoaded } from '../session.ts';
 import { navigate } from '../router.ts';
 import { AppShell } from '../ui/shell.tsx';
 import { Button } from '../ui/button.tsx';
@@ -16,8 +15,7 @@ export default function Invite({ params }: { params: Record<string, string> }) {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!meLoaded.value) return;
-    if (!me.value) { navigate('/login?next=' + encodeURIComponent('/i/' + code), true); return; }
+    // No login wall: the room lobby offers one-click guest join to people without an account.
     let live = true;
     setError(null);
     api.resolveInvite(code).then(
@@ -25,7 +23,7 @@ export default function Invite({ params }: { params: Record<string, string> }) {
       (e) => { if (live) setError(e); },
     );
     return () => { live = false; };
-  }, [code, meLoaded.value, me.value, attempt]);
+  }, [code, attempt]);
 
   const notFound = error instanceof HttpError && (error.status === 404 || error.status === 410);
   return (

@@ -17,6 +17,7 @@ export interface UserRow {
   show_region: number;
   discoverable: number;
   created_at: number;
+  is_guest: number;
 }
 
 export interface RoomRow {
@@ -161,6 +162,11 @@ const MIGRATIONS: string[] = [
     left_at INTEGER
   );
   CREATE INDEX history_user ON history(user_id, joined_at);
+  `,
+  // v2: guest accounts (one-click join from an invite link, no password, expire after a day)
+  `
+  ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX users_guest ON users(is_guest, created_at);
   `,
 ];
 

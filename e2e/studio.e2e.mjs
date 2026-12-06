@@ -15,19 +15,20 @@ const browser = await chromium.launch({
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
 });
 const suffix = Date.now().toString(36).slice(-5);
-async function user(handle, viewport = { width: 1440, height: 900 }) {
+async function user(handle, viewport = { width: 1440, height: 900 }, register = true) {
   const ctx = await browser.newContext({ viewport, permissions: ['microphone'] });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log(`[${handle}] pageerror`, e.message));
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${handle}] console`, m.text()); });
   await page.goto(base + '/');
+  if (!register) return { ctx, page };
   const r = await page.request.post(base + '/api/auth/register', { headers: { 'x-jo': '1', 'content-type': 'application/json' }, data: { handle, displayName: handle[0].toUpperCase() + handle.slice(1, -6), password: 'correct horse battery' } });
   ok(`register ${handle}`, r.ok(), r.status());
   return { ctx, page };
 }
 
 const a = await user('alice_' + suffix);
-const b = await user('bob_' + suffix);
+const b = await user('bob_' + suffix, undefined, false); // guest: no account
 const cr = await a.page.request.post(base + '/api/rooms', { headers: { 'x-jo': '1', 'content-type': 'application/json' }, data: { name: 'E2E Live Jam', mode: 'live', visibility: 'private', capacity: 4, bpm: 96, timeSig: [4, 4] } });
 const { room, inviteCode } = await cr.json();
 ok('create room', cr.ok() && room?.id, room?.id);
@@ -36,11 +37,15 @@ const t0 = Date.now();
 await a.page.goto(`${base}/r/${room.id}?invite=${inviteCode}`);
 await a.page.getByRole('button', { name: 'Enter studio' }).click();
 await a.page.waitForSelector('.studio', { timeout: 15000 });
+const tInv = Date.now();
 await b.page.goto(`${base}/i/${inviteCode}`);
 await b.page.waitForURL(/\/r\//, { timeout: 10000 });
-await b.page.getByRole('button', { name: 'Enter studio' }).click();
+await b.page.getByRole('textbox', { name: 'Your name' }).fill('Bob');
+await b.page.screenshot({ path: shots + 'invite-guest-lobby.png' });
+const tClick = Date.now();
+await b.page.getByRole('button', { name: 'Join jam' }).click();
 await b.page.waitForSelector('.studio', { timeout: 15000 });
-ok('both in studio', true, `${Date.now() - t0} ms incl. page loads`);
+ok('guest joins from invite link with one click (no account)', true, `click→studio ${Date.now() - tClick} ms, link→studio ${Date.now() - tInv} ms`);
 
 // Wait for a connected link with stats
 const linked = await a.page.waitForFunction(() => [...document.querySelectorAll('.path-table tbody td:last-child')].some((td) => /Direct|Relayed/.test(td.textContent)), null, { timeout: 20000 }).then(() => true, () => false);

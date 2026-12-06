@@ -75,7 +75,7 @@ export class JamSession {
   get isSpectator() { return this.self.value?.role === 'spectator'; }
 
   /** Must be called from a user gesture (click) so the AudioContext may start. */
-  async join(req: { password?: string; invite?: string; asSpectator?: boolean }) {
+  async join(req: { password?: string; invite?: string; asSpectator?: boolean }, prepare?: () => Promise<void>) {
     this.status.value = 'joining';
     this.error.value = null;
     this.joinReq = req;
@@ -87,6 +87,8 @@ export class JamSession {
         latencyHint: 'interactive',
         renderSizeHint: prefs.renderSize === 128 ? undefined : prefs.renderSize,
       });
+      // prepare(): e.g. create a guest identity. Runs after the AudioContext was created inside the click.
+      if (prepare) await prepare();
       const [joinRes, ice, engine] = await Promise.all([api.joinRoom(this.roomId, req), api.ice().catch(() => null), enginePromise]);
       this.engine = engine;
       this.summary.value = joinRes.room;
