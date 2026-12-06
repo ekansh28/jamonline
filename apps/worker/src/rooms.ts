@@ -7,7 +7,7 @@ import { Db, ROOM_COLS, type RoomRow } from './db.ts';
 import { log, type Env } from './env.ts';
 import { HttpError, noGuest, type AuthedCtx, type Ctx, type Router } from './http.ts';
 import { limit } from './ratelimit.ts';
-import { issueTicket } from './tickets.ts';
+import { issueTicket, ticketSecret } from './tickets.ts';
 import * as v from './validate.ts';
 
 const MODES = ['live', 'studio', 'interval'] as const;
@@ -172,7 +172,7 @@ export function roomRoutes(r: Router) {
     const admit = await roomStub(ctx.env, row.id).admit({ roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access });
     if (!admit.ok) throw new HttpError(admit.status, admit.code, admit.message);
     const res: JoinRoomResponse = {
-      ticket: await issueTicket(ctx.env.SECRET, ctx.cfg.ticketTtlMs, user.id, row.id, admit.role),
+      ticket: await issueTicket(await ticketSecret(ctx.env), ctx.cfg.ticketTtlMs, user.id, row.id, admit.role),
       wsUrl: '/ws',
       room: summary(row),
     };

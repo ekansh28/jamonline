@@ -11,7 +11,7 @@ import {
 import { isolateLimiter, limit } from './ratelimit.ts';
 import { roomRoutes, roomStub } from './rooms.ts';
 import { socialRoutes } from './social.ts';
-import { verifyTicket } from './tickets.ts';
+import { ticketSecret, verifyTicket } from './tickets.ts';
 
 export { Room } from './room.ts';
 
@@ -92,7 +92,7 @@ async function handleWs(request: Request, env: Env, url: URL, ip: string): Promi
   // Cross-site WebSocket hijacking guard
   if (!originOk(request, cfg.trustProxy)) return new Response(null, { status: 403 });
   if (!(await limit(env, 'wsUpgrade', ip))) return new Response(null, { status: 429 });
-  const t = await verifyTicket(env.SECRET, url.searchParams.get('ticket') ?? '');
+  const t = await verifyTicket(await ticketSecret(env), url.searchParams.get('ticket') ?? '');
   if (!t) return new Response(null, { status: 401 });
   const headers = new Headers(request.headers);
   headers.set('x-jo-ticket', JSON.stringify(t));

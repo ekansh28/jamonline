@@ -12,8 +12,8 @@ export interface TicketPayload {
 const ROLES: readonly string[] = ['host', 'mod', 'musician', 'spectator'];
 const enc = new TextEncoder();
 let keyCache: { secret: string; key: Promise<CryptoKey> } | null = null;
-// Without SECRET, tickets are signed with a random per-isolate key: fine for single-isolate local dev,
-// but in production the issuing and verifying isolates differ, so SECRET is required there.
+// Without SECRET, ticketSecret() provisions a random key once and keeps it in D1 (app_secrets),
+// so every isolate signs and verifies with the same key. The per-isolate fallback is only for tests without D1.
 let fallbackSecret: string | null = null;
 
 function key(secret: string | undefined): Promise<CryptoKey> {
@@ -53,4 +53,18 @@ export async function verifyTicket(secret: string | undefined, ticket: string): 
       typeof p.nonce !== 'string' || typeof p.exp !== 'number' || !ROLES.includes(p.role)) return null;
   if (p.exp <= Date.now()) return null;
   return p;
+}
+
+let dbSecret: Promise<string | undefined> | null = null;
+/** SECRET if configured, else a key generated once and stored in D1 (shared by all isolates). */
+export function ticketSecret(env: { SECRET?: string; DB?: D1Database }): Promise<string | undefined> {
+  if (env.SECRET) return Promise.resolve(env.SECRET);
+  if (!env.DB) return Promise.resolve(undefined);
+  dbSecret ??= (async () => {
+    const db = env.DB!;
+    await db.prepare('INSERT OR IGNORE INTO app_secrets (name, value, created_at) VALUES (?, ?, ?)').bind('ticket', newId(32) + newId(32), Date.now()).run();
+    const row = await db.prepare('SELECT value FROM app_secrets WHERE name = ?').bind('ticket').first<{ value: string }>();
+    return row?.value;
+  })().catch((e) => { dbSecret = null; throw e; });
+  return dbSecret;
 }

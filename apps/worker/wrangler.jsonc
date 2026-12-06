@@ -48,7 +48,9 @@
     // Comma-separated coturn URLs; used together with the TURN_SECRET secret (coturn use-auth-secret).
     "TURN_URLS": "",
     // WebCrypto PBKDF2-SHA256 iterations for passwords. Workers caps this at 100000.
-    "PBKDF2_ITERATIONS": "100000"
+    // 10000 fits the Free plan's 10 ms CPU limit per request. On the Paid plan raise it to 100000:
+    // existing hashes are upgraded automatically at each user's next login.
+    "PBKDF2_ITERATIONS": "10000"
   },
   // Secrets (not in this file): `wrangler secret put SECRET` (ticket HMAC key, required),
   // optional TURN_SECRET, CF_TURN_KEY_ID + CF_TURN_KEY_API_TOKEN (Cloudflare Realtime TURN).

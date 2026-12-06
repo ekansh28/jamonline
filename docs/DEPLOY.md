@@ -14,7 +14,17 @@ The whole control plane is one Cloudflare Worker (`apps/worker`, config in `apps
 
 Audio never touches Cloudflare: it flows peer to peer (or through TURN).
 
-## Automatic deploys from GitHub (recommended)
+## Deploy with Cloudflare Workers Builds (no API token)
+
+In the Cloudflare dashboard: Workers & Pages > Create > Import a repository > pick this repo, then set
+- Root directory: `/`
+- Build command: `npm ci && npm run build`
+- Deploy command: `cd apps/worker && npx wrangler d1 migrations apply DB --remote && npx wrangler deploy`
+
+The D1 database must exist and its id must be in `apps/worker/wrangler.jsonc` first
+(`npx wrangler d1 create jamonline`). Every push to the production branch then deploys.
+
+## Automatic deploys from GitHub Actions
 
 `.github/workflows/deploy.yml` runs type-checks, the worker and web test suites and the build on every
 push and pull request. On pushes to `main` it then deploys:
@@ -56,7 +66,8 @@ npx wrangler d1 migrations apply DB --remote
 # 4. Build the SPA and deploy the Worker + Durable Object + assets.
 cd ../.. && npm run deploy && cd apps/worker
 
-# 5. Ticket signing key (required; any long random string). Setting a secret deploys a new version.
+# 5. Ticket signing key (optional). If unset, the Worker generates one on first use and keeps it in D1
+#    (table app_secrets), so deploys through Cloudflare Workers Builds need no secret step.
 openssl rand -base64 32 | npx wrangler secret put SECRET
 ```
 
