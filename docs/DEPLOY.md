@@ -14,7 +14,28 @@ The whole control plane is one Cloudflare Worker (`apps/worker`, config in `apps
 
 Audio never touches Cloudflare: it flows peer to peer (or through TURN).
 
-## First-time deploy
+## Automatic deploys from GitHub (recommended)
+
+`.github/workflows/deploy.yml` runs type-checks, the worker and web test suites and the build on every
+push and pull request. On pushes to `main` it then deploys:
+
+1. finds or creates the D1 database `jamonline` and writes its id into `wrangler.jsonc` (`scripts/cf-prepare.mjs`),
+2. applies D1 migrations remotely,
+3. builds the SPA and runs `wrangler deploy`,
+4. creates the `SECRET` ticket key once if it does not exist,
+5. smoke-tests `/api/health` and the COOP/COEP headers on the printed `*.workers.dev` URL.
+
+One-time setup in the GitHub repository (Settings > Secrets and variables > Actions):
+
+| Name | Kind | Value |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | secret | Cloudflare dashboard > My Profile > API Tokens > Create Token > template **Edit Cloudflare Workers**, then add the permission **Account > D1 > Edit** |
+| `CLOUDFLARE_ACCOUNT_ID` | secret | Cloudflare dashboard > Workers & Pages > Account ID (right-hand column) |
+| `PBKDF2_ITERATIONS` | variable (optional) | Leave unset on the Free plan (CI uses 10000 to stay inside the 10 ms CPU limit). On the Paid plan set `100000`. |
+
+Then run the workflow (Actions > Test and deploy > Run workflow) or push to `main`.
+
+## Manual first-time deploy
 
 Run from the repository root unless noted. Needs Node ≥ 22.18 and a Cloudflare account.
 
