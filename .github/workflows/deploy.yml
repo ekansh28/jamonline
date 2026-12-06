@@ -19,8 +19,9 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # The worker tests run wrangler dev, which serves apps/web/dist: build first.
       - run: npm run build
+      - run: npm test
 
   deploy:
     needs: test
