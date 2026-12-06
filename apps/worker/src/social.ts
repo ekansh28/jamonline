@@ -4,7 +4,7 @@ import { toPublicUser } from './users.ts';
 import { newId } from './crypto.ts';
 import { Db, USER_COLS, type UserRow } from './db.ts';
 import { log } from './env.ts';
-import { HttpError, noGuest, type AuthedCtx, type Router } from './http.ts';
+import { HttpError, type AuthedCtx, type Router } from './http.ts';
 import { limit } from './ratelimit.ts';
 import * as v from './validate.ts';
 
@@ -53,7 +53,6 @@ export function socialRoutes(r: Router) {
   });
 
   r.authed('POST', '/api/friends', async (ctx) => {
-    noGuest(ctx);
     const db = dbOf(ctx);
     const b = v.body(ctx.body);
     const h = v.handle(b.handle);
@@ -67,7 +66,6 @@ export function socialRoutes(r: Router) {
   });
 
   r.authed('DELETE', '/api/friends/:userId', async (ctx) => {
-    noGuest(ctx);
     const id = v.id(ctx.params.userId, 'userId');
     await dbOf(ctx).run('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)', ctx.user.id, id, id, ctx.user.id);
     return undefined;
@@ -117,7 +115,6 @@ export function socialRoutes(r: Router) {
   });
 
   r.authed('POST', '/api/bands', async (ctx) => {
-    noGuest(ctx);
     const db = dbOf(ctx);
     const b = v.body(ctx.body);
     const name = v.text(b.name, 'name', { min: 2, max: 60 });
@@ -135,7 +132,6 @@ export function socialRoutes(r: Router) {
   });
 
   r.authed('POST', '/api/bands/:id/members', async (ctx) => {
-    noGuest(ctx);
     const db = dbOf(ctx);
     const band = await db.get<{ owner_id: string }>('SELECT owner_id FROM bands WHERE id = ?', ctx.params.id);
     if (!band) throw new HttpError(404, 'not_found', 'Band not found');
@@ -159,7 +155,6 @@ export function socialRoutes(r: Router) {
   });
 
   r.authed('POST', '/api/rehearsals', async (ctx: AuthedCtx) => {
-    noGuest(ctx);
     const db = dbOf(ctx);
     const b = v.body(ctx.body);
     const bandId = v.id(b.bandId, 'bandId');
@@ -186,7 +181,6 @@ export function socialRoutes(r: Router) {
 
   // ----- radar -----
   r.authed('GET', '/api/radar', async (ctx) => {
-    noGuest(ctx);
     const me = ctx.user;
     const candidates = await dbOf(ctx).all<UserRow>(
       `SELECT ${USER_COLS} FROM users WHERE discoverable = 1 AND id != ?

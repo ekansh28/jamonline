@@ -11,7 +11,7 @@ handles accounts, rooms and signaling.
   who are too far apart for real-time playing.
 
 Plus: personal mixer, shared metronome on a synchronised clock, latency diagnostics with a loopback
-test, setup wizard, one-click guest join from invite links, room discovery, Jam Radar, bands.
+test, setup wizard, no sign-up (a name is enough; accounts optional), one-click join from invite links, listen-only links, capacity guard, room discovery, Jam Radar, bands.
 
 ## Quick start
 

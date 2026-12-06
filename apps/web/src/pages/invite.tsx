@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, HttpError } from '../api.ts';
-import { navigate } from '../router.ts';
+import { navigate, query } from '../router.ts';
 import { AppShell } from '../ui/shell.tsx';
 import { Button } from '../ui/button.tsx';
 import { EmptyState } from '../ui/empty-state.tsx';
@@ -19,7 +19,7 @@ export default function Invite({ params }: { params: Record<string, string> }) {
     let live = true;
     setError(null);
     api.resolveInvite(code).then(
-      ({ room }) => { if (live) navigate(`/r/${encodeURIComponent(room.id)}?invite=${encodeURIComponent(code)}`, true); },
+      ({ room }) => { if (live) navigate(`/r/${encodeURIComponent(room.id)}?invite=${encodeURIComponent(code)}${query.peek().get('listen') === '1' ? '&listen=1' : ''}`, true); },
       (e) => { if (live) setError(e); },
     );
     return () => { live = false; };

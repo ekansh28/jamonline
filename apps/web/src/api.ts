@@ -21,6 +21,10 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const e = data as Partial<ApiError>;
+    // No JSON body: Cloudflare answered instead of the app (e.g. the plan's daily request limit, error 1027).
+    if (!e.code && (res.status === 429 || res.status >= 500)) {
+      throw new HttpError(res.status, 'service_unavailable', 'Jamonline has reached its usage limit or is overloaded right now. Try again later.');
+    }
     throw new HttpError(res.status, e.code ?? 'http_' + res.status, e.error ?? res.statusText);
   }
   return data as T;
@@ -41,7 +45,8 @@ export const api = {
   guest: (displayName: string) => req<{ user: SelfUser }>('POST', '/api/auth/guest', { displayName }),
   login: (b: { handle: string; password: string }) => req<{ user: SelfUser }>('POST', '/api/auth/login', b),
   logout: () => req<void>('POST', '/api/auth/logout', {}),
-  deleteAccount: (password: string) => req<void>('POST', '/api/me/delete', { password }),
+  deleteAccount: (password?: string) => req<void>('POST', '/api/me/delete', password ? { password } : {}),
+  claim: (b: { handle: string; password: string }) => req<{ user: SelfUser }>('POST', '/api/auth/claim', b),
   updateProfile: (b: Partial<Omit<SelfUser, 'id' | 'handle' | 'createdAt'>>) => req<{ user: SelfUser }>('PATCH', '/api/me', b),
   user: (handle: string) => req<{ user: PublicUser }>('GET', '/api/users/' + encodeURIComponent(handle)),
 

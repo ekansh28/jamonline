@@ -7,9 +7,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import m0001 from '../migrations/0001_init.sql';
 import m0002 from '../migrations/0002_app_secrets.sql';
+import m0003 from '../migrations/0003_usage.sql';
 import type { Env } from './env.ts';
 
-const MIGRATIONS: [string, string][] = [['0001_init', m0001], ['0002_app_secrets', m0002]];
+const MIGRATIONS: [string, string][] = [['0001_init', m0001], ['0002_app_secrets', m0002], ['0003_usage', m0003]];
 
 type P = string | number | null;
 type Mode = 'first' | 'all' | 'run';

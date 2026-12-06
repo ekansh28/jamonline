@@ -3,13 +3,14 @@ import { toPublicUser, toSelfUser } from './users.ts';
 import { b64url, hashIterations, hashSecret, hex, newId, randomBytes, sha256Hex, verifySecret } from './crypto.ts';
 import { Db, USER_COLS, type UserRow } from './db.ts';
 import { log, type Env } from './env.ts';
-import { HttpError, noGuest, parseCookies, type AuthedCtx, type Ctx, type Router } from './http.ts';
+import { HttpError, parseCookies, type AuthedCtx, type Ctx, type Router } from './http.ts';
 import { limit } from './ratelimit.ts';
 import * as v from './validate.ts';
 
 export const SESSION_COOKIE = 'jo_sid';
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
-export const GUEST_TTL_MS = 24 * 3600 * 1000;
+/** No-login profiles: a year-long session on this browser. The profile is removed once it has no session left. */
+export const GUEST_TTL_MS = 365 * 24 * 3600 * 1000;
 const MAX_SESSIONS_PER_USER = 20;
 const RESERVED_HANDLES = new Set(['admin', 'root', 'system', 'moderator', 'jamonline', 'support', 'staff', 'api']);
 const SKILLS = ['beginner', 'intermediate', 'advanced', 'pro'] as const;
@@ -63,12 +64,12 @@ function clearCookie(ctx: Ctx) {
   ctx.headers.append('set-cookie', cookie('', 0, isHttps(ctx)));
 }
 
-/** Expired sessions and guest identities (and, by cascade, their history) are removed by the cron. */
+/** Expired sessions, and no-login profiles left without a session (and, by cascade, their data), are removed by the cron. */
 export async function sweepSessions(db: Db) {
   const now = Date.now();
   await db.batch([
     db.prep('DELETE FROM sessions WHERE expires_at <= ?', now),
-    db.prep('DELETE FROM users WHERE is_guest = 1 AND created_at <= ?', now - GUEST_TTL_MS - 3600_000),
+    db.prep('DELETE FROM users WHERE is_guest = 1 AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = users.id)', now - 3600_000),
   ]);
 }
 
@@ -107,8 +108,8 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
     return { user: toSelfUser((await userById(db, id))!) };
   });
 
-  // One-click join: a named guest identity with a 24 h session. Guests can join rooms (by invite or
-  // public listing) but cannot create rooms, appear in discovery, or use social features.
+  // No login needed: a name is enough. This creates a profile tied to this browser (year-long session cookie)
+  // with the same rights as an account. It can later be kept as an account with POST /api/auth/claim.
   r.public('POST', '/api/auth/guest', async (ctx) => {
     await authLimit(ctx);
     if (ctx.user) return { user: toSelfUser(ctx.user) };
@@ -121,6 +122,31 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
     await startSession(ctx, db, id, GUEST_TTL_MS);
     ctx.status = 201;
     return { user: toSelfUser((await userById(db, id))!) };
+  });
+
+  // Turn this browser's no-login profile into an account (username + password), keeping everything.
+  r.authed('POST', '/api/auth/claim', async (ctx) => {
+    await authLimit(ctx);
+    if (!ctx.user.is_guest) throw new HttpError(409, 'already_account', 'This profile already has a password');
+    const db = new Db(ctx.env.DB);
+    const b = v.body(ctx.body);
+    const handle = v.handle(b.handle);
+    const pw = v.password(b.password);
+    if (RESERVED_HANDLES.has(handle) || handle.startsWith('guest_')) throw new HttpError(409, 'handle_taken', 'That handle is not available');
+    if (pw.toLowerCase().includes(handle)) v.bad('Password must not contain your handle', 'weak_password');
+    if (await userByHandle(db, handle)) throw new HttpError(409, 'handle_taken', 'That handle is not available');
+    const hash = await hashSecret(pw, ctx.cfg.pbkdf2Iterations);
+    try {
+      await db.run('UPDATE users SET handle = ?, pw_hash = ?, is_guest = 0 WHERE id = ?', handle, hash, ctx.user.id);
+    } catch (e) {
+      if (String(e).includes('UNIQUE')) throw new HttpError(409, 'handle_taken', 'That handle is not available');
+      throw e;
+    }
+    // Replace the year-long browser session with a normal account session.
+    const token = parseCookies(ctx.request.headers.get('cookie'))[SESSION_COOKIE];
+    if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', await sha256Hex(token));
+    await startSession(ctx, db, ctx.user.id);
+    return { user: toSelfUser((await userById(db, ctx.user.id))!) };
   });
 
   r.public('POST', '/api/auth/login', async (ctx) => {
@@ -152,7 +178,6 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
   });
 
   r.authed('PATCH', '/api/me', async (ctx) => {
-    noGuest(ctx);
     const db = new Db(ctx.env.DB);
     const b = v.body(ctx.body);
     const sets: string[] = [];
@@ -185,8 +210,11 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
     await authLimit(ctx);
     const db = new Db(ctx.env.DB);
     const b = v.body(ctx.body);
-    if (typeof b.password !== 'string' || b.password.length > LIMITS.password.max) v.bad('password is required');
-    if (!(await verifySecret(b.password, ctx.user.pw_hash))) throw new HttpError(403, 'invalid_credentials', 'Wrong password');
+    // A no-login profile has no password; owning the browser session is the proof.
+    if (!ctx.user.is_guest) {
+      if (typeof b.password !== 'string' || b.password.length > LIMITS.password.max) v.bad('password is required');
+      if (!(await verifySecret(b.password, ctx.user.pw_hash))) throw new HttpError(403, 'invalid_credentials', 'Wrong password');
+    }
     const uid = ctx.user.id;
     // Rooms the user is connected to right now (history rows disappear with the account).
     const live = (await db.all<{ room_id: string }>('SELECT DISTINCT room_id FROM history WHERE user_id = ? AND left_at IS NULL', uid)).map((r) => r.room_id);

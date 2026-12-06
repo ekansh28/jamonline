@@ -47,7 +47,12 @@
     // WebCrypto PBKDF2-SHA256 iterations for passwords. Workers caps this at 100000.
     // 10000 fits the Free plan's 10 ms CPU limit per request. On the Paid plan raise it to 100000:
     // existing hashes are upgraded automatically at each user's next login.
-    "PBKDF2_ITERATIONS": "10000"
+    "PBKDF2_ITERATIONS": "10000",
+    // Capacity guard (docs/DEPLOY.md): new joins get a clear "full, try later" message instead of failing
+    // when these are reached. 200 joins/day is sized for the Free plan's 100,000 Durable Object requests/day.
+    // Set to "0" to turn a limit off (e.g. on the Paid plan).
+    "MAX_LIVE_PEOPLE": "300",
+    "DAILY_JOIN_LIMIT": "200"
   },
   // Secrets (not in this file, all optional): SECRET (ticket HMAC key; if unset one is generated and
   // kept in the Store),

@@ -59,7 +59,7 @@ export default function Landing(_: { params: Record<string, string> }) {
                 </>
               ) : (
                 <>
-                  <Button variant="primary" size="lg" href="/signup" iconEnd="arrow-right">Create a free account</Button>
+                  <Button variant="primary" size="lg" href="/start?next=%2Frooms%2Fnew" iconEnd="arrow-right">Start a jam</Button>
                   <Button size="lg" href="/rooms">Browse rooms</Button>
                 </>
               )}
@@ -174,12 +174,12 @@ export default function Landing(_: { params: Record<string, string> }) {
         <section class="panel cta-band" aria-labelledby="cta-title">
           <div class="stack gap-2">
             <h2 id="cta-title">Ready to check your setup?</h2>
-            <p class="muted">Create an account, run the audio setup, then open a room and send the invite link to your bandmates.</p>
+            <p class="muted">Type your name (no sign-up), run the audio setup, then open a room and send the invite link to your bandmates.</p>
           </div>
           <div class="cluster">
             {signedIn
               ? <Button variant="primary" size="lg" href="/setup" icon="sliders">Run audio setup</Button>
-              : <Button variant="primary" size="lg" href="/signup" iconEnd="arrow-right">Create a free account</Button>}
+              : <Button variant="primary" size="lg" href="/start?next=%2Fsetup" iconEnd="arrow-right">Check my setup</Button>}
           </div>
         </section>
       </div>

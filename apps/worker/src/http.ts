@@ -197,6 +197,3 @@ export function withSecurityHeaders(res: Response, https: boolean): Response {
 }
 
 /** Guests (one-click invite identities) may join rooms, chat, block and report, nothing else. */
-export function noGuest(ctx: AuthedCtx) {
-  if (ctx.user.is_guest) throw new HttpError(403, 'guest_forbidden', 'Create a free account to use this feature');
-}

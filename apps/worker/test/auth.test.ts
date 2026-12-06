@@ -196,31 +196,45 @@ describe('auth rate limit', () => {
   });
 });
 
-test('guest one-click identity: can join via invite, cannot create rooms or use social', async () => {
+test('no-login profile: a name is enough to join, create rooms and use social; can be kept as an account', async () => {
   const srv = s;
-  {
-    const host = new Client(srv.base);
-    await host.post('/api/auth/register', { handle: 'hostg', displayName: 'Host', password: 'correct horse battery' });
-    const cr = await host.post('/api/rooms', { name: 'Guest room', mode: 'live', visibility: 'private', capacity: 4 });
-    const guest = new Client(srv.base);
-    const g = await guest.post('/api/auth/guest', { displayName: 'Sam' });
-    assert.equal(g.status, 201);
-    assert.equal(g.body.user.guest, true);
-    assert.equal(g.body.user.displayName, 'Sam');
-    assert.ok(g.body.user.handle.startsWith('guest_'));
-    const j = await guest.post(`/api/rooms/${cr.body.room.id}/join`, { invite: cr.body.inviteCode });
-    assert.equal(j.status, 200);
-    assert.ok(j.body.ticket);
-    const c = await guest.post('/api/rooms', { name: 'Nope', mode: 'live', visibility: 'public', capacity: 4 });
-    assert.equal(c.status, 403);
-    assert.equal(c.body.code, 'guest_forbidden');
-    assert.equal((await guest.post('/api/friends', { handle: 'hostg' })).status, 403);
-    assert.equal((await guest.get('/api/friends')).status, 200);
-    // guest cannot log in with a password
-    const l = await new Client(srv.base).post('/api/auth/login', { handle: g.body.user.handle, password: '!guest' });
-    assert.equal(l.status, 401);
-    // not discoverable on radar
-    const radar = await host.get('/api/radar');
-    assert.ok(!radar.body.matches.some((m: { user: { id: string } }) => m.user.id === g.body.user.id));
-  }
+  const host = new Client(srv.base);
+  await host.post('/api/auth/register', { handle: 'hostg', displayName: 'Host', password: 'correct horse battery' });
+  const cr = await host.post('/api/rooms', { name: 'Guest room', mode: 'live', visibility: 'private', capacity: 4 });
+  const guest = new Client(srv.base);
+  const g = await guest.post('/api/auth/guest', { displayName: 'Sam' });
+  assert.equal(g.status, 201);
+  assert.equal(g.body.user.guest, true);
+  assert.equal(g.body.user.displayName, 'Sam');
+  assert.ok(g.body.user.handle.startsWith('guest_'));
+  assert.match(g.headers.get('set-cookie') ?? '', /Max-Age=31536000/);
+  const j = await guest.post(`/api/rooms/${cr.body.room.id}/join`, { invite: cr.body.inviteCode });
+  assert.equal(j.status, 200);
+  assert.ok(j.body.ticket);
+  // full rights without an account
+  const c = await guest.post('/api/rooms', { name: 'Mine', mode: 'live', visibility: 'public', capacity: 4 });
+  assert.equal(c.status, 201);
+  assert.equal((await guest.post('/api/friends', { handle: 'hostg' })).status < 300, true);
+  assert.equal((await guest.req('PATCH', '/api/me', { bio: 'drums' })).body.user.bio, 'drums');
+  // no password login for a profile without one
+  const l = await new Client(srv.base).post('/api/auth/login', { handle: g.body.user.handle, password: '!guest' });
+  assert.equal(l.status, 401);
+  // keep it as an account
+  assert.equal((await guest.post('/api/auth/claim', { handle: 'hostg', password: 'another long phrase' })).status, 409);
+  const k = await guest.post('/api/auth/claim', { handle: 'sam_drums', password: 'another long phrase' });
+  assert.equal(k.status, 200, JSON.stringify(k.body));
+  assert.equal(k.body.user.guest, false);
+  assert.equal(k.body.user.handle, 'sam_drums');
+  assert.equal((await guest.get('/api/me')).body.user.id, g.body.user.id);
+  assert.equal((await guest.post('/api/auth/claim', { handle: 'sam2', password: 'another long phrase' })).status, 409);
+  const l2 = await new Client(srv.base).post('/api/auth/login', { handle: 'sam_drums', password: 'another long phrase' });
+  assert.equal(l2.status, 200);
+  assert.equal((await new Client(srv.base).get('/api/rooms/' + c.body.room.id)).body.room.name, 'Mine');
+});
+
+test('a no-login profile can delete itself without a password', async () => {
+  const guest = new Client(s.base);
+  await guest.post('/api/auth/guest', { displayName: 'Temp' });
+  assert.equal((await guest.post('/api/me/delete', {})).status < 300, true);
+  assert.deepEqual((await guest.get('/api/me')).body, { user: null });
 });

@@ -15,7 +15,7 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 | Area | Threat | Mitigation | Status |
 |---|---|---|---|
 | Auth | Password guessing, credential stuffing | Rate limit 10/min/IP on login/register/guest; slow hashes (PBKDF2-SHA256, 100k iterations by default via `PBKDF2_ITERATIONS`, versioned `p1$iter$salt$hash`, rehash on login when the setting changes; Workers lack native scrypt and have CPU limits); constant-time compare; dummy hash for unknown handles | ✅ tested (Worker) |
-| Sessions | Token theft or replay | 32-byte random token in `HttpOnly; SameSite=Lax; Secure` cookie; only SHA-256 of the token stored; 30-day expiry (guests 24 h); max 20 sessions/user; logout deletes server-side | ✅ |
+| Sessions | Token theft or replay | 32-byte random token in `HttpOnly; SameSite=Lax; Secure` cookie; only SHA-256 of the token stored; 30-day expiry (no-login profiles: 1 year, on that browser only); max 20 sessions/user; logout deletes server-side | ✅ |
 | CSRF | Cross-site form/fetch | Every non-GET `/api` needs header `x-jo: 1` (not settable by cross-site forms) and a matching `Origin`; SameSite=Lax | ✅ tested |
 | XSS | Script injection via chat/profile | Preact escapes text; no `innerHTML`; CSP `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'` | ✅ |
 | Input | Oversized/invalid payloads | 16 KB JSON cap; every field validated against `LIMITS` and enum lists on the server | ✅ tested |
@@ -23,7 +23,8 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 | Signaling abuse | Flooding, chat spam | WS flood guard (200 msgs/10 s → close 1008), chat 5 msgs/3 s, 500-char cap; heartbeat kills dead sockets | ✅ tested |
 | Room access | Joining private/password rooms | Private rooms unlisted; access by invite code (≥ 10 random URL-safe chars), password (hashed) or creator; WS needs a ticket: HMAC-SHA256, 60 s TTL, single-use, bound to user + room + role | ✅ tested |
 | Moderation | Disruptive participant | Host/mod: kick (banned from that room for its lifetime), move to listeners, lock room; host-only promote/demote; host handover when host leaves | ✅ tested |
-| Guests | Throwaway identities used for abuse | Guests rate-limited like logins, can only join/chat/block/report; cannot create rooms, befriend, appear in Radar, or log in by password; deleted after ~25 h | ✅ tested (Node) |
+| No-login profiles | Throwaway identities used for abuse | Anyone can use everything with just a name (product decision). Creation is rate-limited like logins (10/min/IP), room creation and joins keep their per-user and per-IP limits, profiles are hidden from Jam Radar until turned on, cannot log in by password until claimed (`POST /api/auth/claim`), and are deleted once no session remains. Bans and blocks are per profile, so a determined abuser can come back under a new name; room hosts can lock rooms or make them invite-only | ✅ tested |
+| Capacity | Overload or the plan's daily quota running out mid-jam | `MAX_LIVE_PEOPLE` and `DAILY_JOIN_LIMIT` refuse new joins with 503 `service_full` / `daily_limit` and a clear message; people already in a room can reconnect. If Cloudflare itself refuses (e.g. error 1027), the client shows a "usage limit reached, try later" message | ✅ tested |
 | TURN | Credential leakage, open relay abuse | Time-limited REST credentials (`expiry:userId`, HMAC-SHA1, 6 h) or Cloudflare Realtime TURN short-lived keys; issued only to logged-in users; secret never sent to the client | ✅ (coturn format tested) |
 | Media confidentiality | Eavesdropping on audio | WebRTC mandates DTLS-SRTP for tracks and DTLS for DataChannels. Encryption is **hop-by-hop between the two browsers**; a TURN relay forwards ciphertext it cannot decrypt. **We do not claim end-to-end encryption** beyond that: a future SFU terminates DTLS and could access audio unless insertable-streams E2EE is added | ✅ (as stated) |
 | Privacy: IPs | ICE candidates reveal public (and possibly local) IPs to the other musicians in a room | Inherent to direct P2P. Mitigations: IPs are never stored or shown in profiles; logs truncate IPv4 last octet; `relayOnly` (TURN-only) mode exists in `PeerLink` but has **no UI toggle yet** | 🟡 |
@@ -42,7 +43,7 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 2. **Recording consent**: per-participant "don't record me" preference honoured by the recorder (stems
    for opted-out peers are not captured) and shown in the banner.
 3. **Moderator/admin tooling**: report queue, account suspension, room takedown.
-4. Guest → full account upgrade that keeps history; disposable-name filtering.
+4. Disposable-name filtering.
 5. Durable, cross-location rate limits for auth on the Worker (DO-backed counter for login).
 6. Independent review of the Worker port (cookie flags, PBKDF2 iteration count vs CPU limit, DO
    authorization of every message) before public launch.

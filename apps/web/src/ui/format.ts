@@ -86,8 +86,9 @@ export function bytes(n: number): string {
 /** One honest sentence for any thrown error. */
 export function errorMessage(e: unknown): string {
   if (e instanceof HttpError) {
+    if (e.code === 'service_full' || e.code === 'daily_limit' || e.code === 'service_unavailable') return e.message;
     if (e.status >= 500 || e.status === 0) return 'The Jamonline service is not reachable right now. Try again in a moment.';
-    if (e.status === 401) return 'Your session has ended. Log in again to continue.';
+    if (e.status === 401) return 'Your session has ended. Reload the page to continue.';
     if (e.status === 429) return 'Too many attempts. Wait a minute and try again.';
     return e.message || 'Something went wrong.';
   }

@@ -28,6 +28,20 @@ before upload, so nothing else has to be configured. Every push to `main` then d
 The ticket signing key is generated on first use and kept in the Store (table `app_secrets`), so no
 secret step is needed. `.github/workflows/ci.yml` only runs type-checks, tests and the build.
 
+## Capacity guard
+
+Two vars in `wrangler.jsonc` stop new joins cleanly before things break. People already in a room can
+always reconnect; newcomers see "Jamonline is full right now" or "today's free usage limit" instead of
+a broken session.
+
+| Var | Default | Meaning |
+|---|---|---|
+| `MAX_LIVE_PEOPLE` | `300` | Most people in live rooms across the service at once. |
+| `DAILY_JOIN_LIMIT` | `200` | Most room joins per UTC day. Sized for the Free plan's 100,000 Durable Object requests/day: a 2-hour, 6-person jam costs roughly 400 request units per person (estimate from the message rates in ARCHITECTURE.md, not a measurement). On the Paid plan set `0` (off) or raise it. |
+
+If Cloudflare itself refuses requests (plan limit hit, error 1027), the app shows "usage limit reached,
+try again later".
+
 ## Manual deploy
 
 Needs Node ≥ 22.18 and a Cloudflare account. From the repository root:

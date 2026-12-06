@@ -5,7 +5,7 @@ import {
 import { b64url, hashSecret, newId, randomBytes, safeEq, verifySecret } from './crypto.ts';
 import { Db, ROOM_COLS, type RoomRow } from './db.ts';
 import { log, type Env } from './env.ts';
-import { HttpError, noGuest, type AuthedCtx, type Ctx, type Router } from './http.ts';
+import { HttpError, type AuthedCtx, type Ctx, type Router } from './http.ts';
 import { limit } from './ratelimit.ts';
 import { issueTicket, ticketSecret } from './tickets.ts';
 import * as v from './validate.ts';
@@ -94,7 +94,6 @@ export function roomRoutes(r: Router) {
   });
 
   r.authed('POST', '/api/rooms', async (ctx) => {
-    noGuest(ctx);
     if (!(await limit(ctx.env, 'roomCreate', ctx.user.id))) throw new HttpError(429, 'rate_limited', 'You are creating rooms too quickly');
     const b = v.body(ctx.body);
     const name = v.text(b.name, 'name', LIMITS.roomName);
@@ -169,8 +168,28 @@ export function roomRoutes(r: Router) {
         access = { status: 403, code: 'invite_required', message: 'This room is invite-only' };
       }
     }
+    // Capacity guard: refuse new people cleanly before the service (or the Cloudflare plan's daily
+    // allowance) is overloaded. People already in this room can always reconnect.
+    const db = new Db(ctx.env.DB);
+    const day = new Date().toISOString().slice(0, 10);
+    const { maxLivePeople, dailyJoinLimit } = ctx.cfg;
+    const guard = maxLivePeople > 0 || dailyJoinLimit > 0;
+    const returning = guard && !!(await db.get('SELECT 1 AS x FROM history WHERE user_id = ? AND room_id = ? AND left_at IS NULL', user.id, row.id));
+    if (guard && !returning) {
+      if (maxLivePeople > 0) {
+        const live = (await db.get<{ n: number }>('SELECT COALESCE(SUM(occupancy), 0) AS n FROM rooms WHERE occupancy > 0'))?.n ?? 0;
+        if (live >= maxLivePeople) throw new HttpError(503, 'service_full', 'Jamonline is full right now. Try again in a few minutes.');
+      }
+      if (dailyJoinLimit > 0) {
+        const used = (await db.get<{ joins: number }>('SELECT joins FROM usage_daily WHERE day = ?', day))?.joins ?? 0;
+        if (used >= dailyJoinLimit) throw new HttpError(503, 'daily_limit', "Jamonline has reached today's free usage limit. Try again after midnight UTC.");
+      }
+    }
     const admit = await roomStub(ctx.env, row.id).admit({ roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access });
     if (!admit.ok) throw new HttpError(admit.status, admit.code, admit.message);
+    if (dailyJoinLimit > 0 && !returning) {
+      ctx.exec.waitUntil(db.run('INSERT INTO usage_daily (day, joins) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET joins = joins + 1', day).catch(() => {}));
+    }
     const res: JoinRoomResponse = {
       ticket: await issueTicket(await ticketSecret(ctx.env), ctx.cfg.ticketTtlMs, user.id, row.id, admit.role),
       wsUrl: '/ws',

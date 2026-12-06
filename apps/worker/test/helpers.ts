@@ -22,6 +22,8 @@ export interface Overrides {
   stunUrls?: string[];
   turnUrls?: string[];
   turnSecret?: string;
+  maxLivePeople?: number;
+  dailyJoinLimit?: number;
   /** serve this directory as the static assets instead of ../web/dist */
   assets?: string;
 }
@@ -61,6 +63,8 @@ export async function start(o: Overrides = {}): Promise<TestServer> {
     TURN_SECRET: o.turnSecret ?? '',
     CF_TURN_KEY_ID: '',
     CF_TURN_KEY_API_TOKEN: '',
+    MAX_LIVE_PEOPLE: String(o.maxLivePeople ?? 0),
+    DAILY_JOIN_LIMIT: String(o.dailyJoinLimit ?? 0),
     ...(o.ticketTtlMs !== undefined ? { TICKET_TTL_MS: String(o.ticketTtlMs) } : {}),
     ...(o.idleUnlistMs !== undefined ? { IDLE_UNLIST_MS: String(o.idleUnlistMs) } : {}),
   };

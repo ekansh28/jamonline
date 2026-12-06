@@ -36,6 +36,10 @@ export interface Env {
   /** JSON Partial<RateRules>: forces in-isolate token buckets with these rules (tests / self-hosting). */
   RATE_LIMITS?: string;
   LOG?: string;
+  /** Capacity guard: most people in live rooms at once across the service (0 = no limit). */
+  MAX_LIVE_PEOPLE?: string;
+  /** Capacity guard: most room joins per UTC day, to stay inside the plan's daily request allowance (0 = no limit). */
+  DAILY_JOIN_LIMIT?: string;
 }
 
 const MIN = 60_000;
@@ -49,6 +53,8 @@ export interface Config {
   turnTtl: number;
   pbkdf2Iterations: number;
   ticketTtlMs: number;
+  maxLivePeople: number;
+  dailyJoinLimit: number;
   reconnectGraceMs: number;
   idleUnlistMs: number;
   trustProxy: boolean;
@@ -90,6 +96,8 @@ export function config(env: Env): Config {
     turnTtl: 6 * 3600,
     pbkdf2Iterations: num(env.PBKDF2_ITERATIONS, PBKDF2_MAX, 1000, PBKDF2_MAX),
     ticketTtlMs: num(env.TICKET_TTL_MS, 60_000, 1, 3600_000),
+    maxLivePeople: num(env.MAX_LIVE_PEOPLE, 0, 0, 1_000_000),
+    dailyJoinLimit: num(env.DAILY_JOIN_LIMIT, 0, 0, 100_000_000),
     reconnectGraceMs: num(env.RECONNECT_GRACE_MS, 60_000, 0, 3600_000),
     idleUnlistMs: num(env.IDLE_UNLIST_MS, 30 * MIN, 1, 7 * 24 * 60 * MIN),
     trustProxy: env.TRUST_PROXY === '1',

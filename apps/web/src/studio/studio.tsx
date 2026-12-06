@@ -2,8 +2,9 @@
 // mode workspace, mixer console, collapsible chat. Performance mode hides everything but the essentials.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useSignal, useComputed } from '@preact/signals';
-import type { Peer, RoomSummary } from '@jam/protocol';
+import { LIMITS, type Peer, type RoomSummary } from '@jam/protocol';
 import { api } from '../api.ts';
+import { startWithName } from '../guest.ts';
 import { me, meLoaded } from '../session.ts';
 import { navigate, query } from '../router.ts';
 import { Button, IconButton } from '../ui/button.tsx';
@@ -50,6 +51,7 @@ export default function Studio({ params }: { params: Record<string, string> }) {
 // ---------------------------------------------------------------------------
 function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | null; loadErr: string | null }) {
   const invite = query.value.get('invite') ?? undefined;
+  const listenLink = query.value.get('listen') === '1';
   const pw = useSignal('');
   const prefs = loadPrefs();
   const busy = s.status.value === 'joining';
@@ -62,10 +64,7 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
   const join = (asSpectator: boolean) => {
     if (needsPw && !pw.value && !asSpectator) return;
     const name = guestName.value.trim();
-    const prepare = signedIn ? undefined : async () => {
-      if (name) localStorage.setItem('jam.guestName', name);
-      me.value = (await api.guest(name || 'Guest musician')).user;
-    };
+    const prepare = signedIn ? undefined : async () => { await startWithName(name); };
     s.join({ invite, password: pw.value || undefined, asSpectator }, prepare);
   };
 
@@ -85,7 +84,7 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
             <h1 id="lobby-title" class="lobby-title">{summary.name}</h1>
             {summary.description && <p class="lobby-desc">{summary.description}</p>}
             <dl class="lobby-facts">
-              <div><dt>Musicians</dt><dd>{summary.occupancy} / {summary.capacity}</dd></div>
+              <div><dt>In the room</dt><dd>{summary.occupancy} / {summary.capacity}</dd></div>
               <div><dt>Tempo</dt><dd>{summary.bpm} BPM · {summary.timeSig[0]}/{summary.timeSig[1]}</dd></div>
               <div><dt>Host</dt><dd>{summary.hostName}</dd></div>
             </dl>
@@ -103,7 +102,7 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
             </div>
 
             {meLoaded.value && !signedIn && (
-              <Field label="Your name" hint={<>Joining as a guest, no account needed. <a href={'/login?next=' + encodeURIComponent(location.pathname + location.search)}>Log in</a> instead.</>}>
+              <Field label="Your name" hint={<>No sign-up needed. Have a password? <a href={'/login?next=' + encodeURIComponent(location.pathname + location.search)}>Log in</a> instead.</>}>
                 <Input autocomplete="nickname" maxLength={40} placeholder="Guest musician" value={guestName.value}
                   onInput={(e) => (guestName.value = (e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && join(false)} />
               </Field>
@@ -115,13 +114,22 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
               </Field>
             )}
             {err && <Alert tone={ended ? 'info' : 'danger'} live>{err}</Alert>}
-            <div class="lobby-actions">
-              <Button variant="primary" size="lg" icon="headphones" loading={busy} disabled={!!needsPw && !pw.value} onClick={() => join(false)}>
-                {ended ? 'Rejoin session' : signedIn ? 'Enter studio' : 'Join jam'}
-              </Button>
-              <Button variant="ghost" onClick={() => join(true)} disabled={busy}>Join as listener</Button>
-            </div>
-            <p class="lobby-hint">Use wired headphones. Speakers feed back into your microphone and echo for everyone.</p>
+            {listenLink ? (
+              <div class="lobby-actions">
+                <Button variant="primary" size="lg" icon="headphones" loading={busy} onClick={() => join(true)}>{ended ? 'Listen again' : 'Listen to the jam'}</Button>
+                <Button variant="ghost" onClick={() => join(false)} disabled={busy || (!!needsPw && !pw.value)}>Play instead</Button>
+              </div>
+            ) : (
+              <div class="lobby-actions">
+                <Button variant="primary" size="lg" icon="headphones" loading={busy} disabled={!!needsPw && !pw.value} onClick={() => join(false)}>
+                  {ended ? 'Rejoin session' : signedIn ? 'Enter studio' : 'Join jam'}
+                </Button>
+                <Button variant="ghost" onClick={() => join(true)} disabled={busy}>Just listen</Button>
+              </div>
+            )}
+            <p class="lobby-hint">{listenLink
+              ? 'Listeners hear everyone but are not heard, and no microphone is used.'
+              : `Up to ${LIMITS.meshMusicians} people play; anyone after that joins as a listener. Use wired headphones: speakers feed back into your microphone and echo for everyone.`}</p>
           </>
         )}
       </section>
@@ -182,7 +190,7 @@ function LiveStudio({ s }: { s: JamSession }) {
       <aside class="studio-people" aria-label="Participants">
         <h2 class="panel-title">Musicians <span class="count">{musicians.length + (self.role !== 'spectator' ? 1 : 0)}</span></h2>
         <ul class="people">
-          <PersonRow peer={self} you />
+          {self.role !== 'spectator' && <PersonRow peer={self} you />}
           {musicians.map((r) => <PersonRow key={r.peer.id} peer={r.peer} info={r} s={s} />)}
         </ul>
         {(listeners.length > 0 || self.role === 'spectator') && (
@@ -340,6 +348,7 @@ function InviteBox({ s }: { s: JamSession }) {
   }, []);
   if (!code.value) return null;
   const url = `${location.origin}/i/${code.value}`;
+  const listenUrl = url + '?listen=1';
   return (
     <div class="invite-box">
       <span class="panel-title">Invite link</span>
@@ -349,6 +358,12 @@ function InviteBox({ s }: { s: JamSession }) {
         {'share' in navigator && <IconButton icon="external" label="Share invite link" onClick={() => navigator.share({ title: s.summary.value?.name ?? 'Jam', text: 'Join my jam on Jamonline', url }).catch(() => {})} />}
       </div>
       <p class="invite-hint">Anyone with this link can join in one click, no account needed.</p>
+      <span class="panel-title">Listen-only link</span>
+      <div class="invite-row">
+        <input class="mono" readOnly value={listenUrl} aria-label="Listen-only link" onFocus={(e) => (e.target as HTMLInputElement).select()} />
+        <IconButton icon="copy" label="Copy listen-only link" onClick={() => navigator.clipboard.writeText(listenUrl).then(() => toast.success('Listen-only link copied'))} />
+      </div>
+      <p class="invite-hint">For an audience: they hear the jam without a microphone.</p>
     </div>
   );
 }

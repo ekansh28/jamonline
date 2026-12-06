@@ -214,7 +214,12 @@ export class JamSession {
       }
       case 'peer-join': this.upsertPeer(m.peer); break;
       case 'peer-update': {
-        if (m.peer.id === this.self.value?.id) { this.self.value = m.peer; break; }
+        if (m.peer.id === this.self.value?.id) {
+          this.self.value = m.peer;
+          // Promoted from listener: connect to the other listeners too.
+          for (const r of this.remotes.value.values()) if (!this.links.has(r.peer.id) && this.wantsLink(r.peer)) this.createLink(r.peer);
+          break;
+        }
         this.upsertPeer(m.peer);
         break;
       }
@@ -252,8 +257,11 @@ export class JamSession {
     const cur = map.get(p.id);
     map.set(p.id, cur ? { ...cur, peer: p } : { peer: p, link: 'new', stats: emptyStats(), estLatencyMs: null });
     this.remotes.value = map;
-    if (!this.links.has(p.id)) this.createLink(p);
+    if (!this.links.has(p.id) && this.wantsLink(p)) this.createLink(p);
   }
+
+  /** Listeners only need audio from musicians: no link between two listeners. */
+  private wantsLink(p: Peer) { return !(this.isSpectator && p.role === 'spectator'); }
 
   private createLink(p: Peer): PeerLink {
     const engine = this.engine!;

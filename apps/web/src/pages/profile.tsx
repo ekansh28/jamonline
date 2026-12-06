@@ -46,7 +46,7 @@ export default function Profile({ params }: { params: Record<string, string> }) 
             : <ErrorState error={res.error} what="this profile" onRetry={res.reload} />
         ) : res.data && (
           <>
-            <ProfileHeader user={res.data} actions={self ? <OtherActions user={res.data} /> : <Button href={'/login?next=' + encodeURIComponent('/u/' + handle)}>Log in to connect</Button>} />
+            <ProfileHeader user={res.data} actions={self ? <OtherActions user={res.data} /> : <Button href={'/start?next=' + encodeURIComponent('/u/' + handle)}>Connect</Button>} />
             <ProfileBody user={res.data} />
           </>
         )}

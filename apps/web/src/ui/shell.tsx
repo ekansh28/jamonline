@@ -80,14 +80,15 @@ function UserMenu() {
         <div class="popover usermenu-panel" id="usermenu-panel">
           <div class="usermenu-who">
             <strong class="truncate">{u.displayName}</strong>
-            <span class="subtle text-sm truncate">@{u.handle}</span>
+            <span class="subtle text-sm truncate">{u.guest ? 'Profile on this browser' : '@' + u.handle}</span>
           </div>
           <ul class="plain menu-list">
             <li><a class="menu-item" href={'/u/' + u.handle}><Icon name="user" size={18} />Profile</a></li>
             <li><a class="menu-item" href="/settings"><Icon name="settings" size={18} />Settings</a></li>
             <li><a class="menu-item" href="/setup"><Icon name="sliders" size={18} />Audio setup</a></li>
+            {u.guest && <li><a class="menu-item" href="/settings#keep"><Icon name="user" size={18} />Use on other devices</a></li>}
             <li class="menu-sep" role="separator" />
-            <li><button type="button" class="menu-item" onClick={logout}><Icon name="logout" size={18} />Log out</button></li>
+            <li><button type="button" class="menu-item" onClick={logout}><Icon name="logout" size={18} />{u.guest ? 'Sign out and forget me' : 'Log out'}</button></li>
           </ul>
         </div>
       )}
@@ -118,7 +119,7 @@ function MobileMenu() {
                 <li><a class="menu-item" href={'/u/' + u.handle}><Icon name="user" size={18} />Profile</a></li>
                 <li><a class="menu-item" href="/settings"><Icon name="settings" size={18} />Settings</a></li>
                 <li><button type="button" class="menu-item" onClick={toggleTheme}><Icon name={theme.value === 'dark' ? 'sun' : 'moon'} size={18} />{theme.value === 'dark' ? 'Light theme' : 'Dark theme'}</button></li>
-                <li><button type="button" class="menu-item" onClick={logout}><Icon name="logout" size={18} />Log out</button></li>
+                <li><button type="button" class="menu-item" onClick={logout}><Icon name="logout" size={18} />{u.guest ? 'Sign out and forget me' : 'Log out'}</button></li>
               </ul>
             </>
           ) : (
@@ -127,8 +128,8 @@ function MobileMenu() {
               <li><a class="menu-item" href="/recordings"><Icon name="waveform" size={18} />Recordings</a></li>
               <li><button type="button" class="menu-item" onClick={toggleTheme}><Icon name={theme.value === 'dark' ? 'sun' : 'moon'} size={18} />{theme.value === 'dark' ? 'Light theme' : 'Dark theme'}</button></li>
               <li class="menu-sep" role="separator" />
+              <li><a class="menu-item" href="/start">Get started</a></li>
               <li><a class="menu-item" href="/login">Log in</a></li>
-              <li><a class="menu-item" href="/signup">Create account</a></li>
             </ul>
           )}
         </nav>
@@ -180,7 +181,7 @@ export function AppShell({ children, width = 'default', class: cls }: AppShellPr
             {u ? <UserMenu /> : loaded && (
               <div class="topbar-auth">
                 <a href="/login" class="btn btn-ghost btn-sm">Log in</a>
-                <a href="/signup" class="btn btn-primary btn-sm">Create account</a>
+                <a href="/start" class="btn btn-primary btn-sm">Get started</a>
               </div>
             )}
             <MobileMenu />

@@ -35,14 +35,14 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], enabled 
 }
 
 /**
- * Gate a page behind login. Once the session check finishes and nobody is logged in,
- * redirect to /login?next=<current path>. Returns the user (null while unknown).
+ * Pages that need a profile. Once the session check finishes and this browser has none,
+ * send the visitor to /start?next=<current path> (pick a name, no sign-up). Returns the user (null while unknown).
  */
 export function useRequireAuth() {
   useSignalEffect(() => {
     if (meLoaded.value && !me.value) {
       const here = path.peek() + (query.peek().toString() ? '?' + query.peek().toString() : '');
-      navigate('/login?next=' + encodeURIComponent(here), true);
+      navigate('/start?next=' + encodeURIComponent(here), true);
     }
   });
   return me.value;

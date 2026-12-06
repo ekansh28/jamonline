@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { GENRES, INSTRUMENTS, REGIONS } from '@jam/protocol';
 import { api, type RoomFilters } from '../api.ts';
-import { me } from '../session.ts';
 import { navigate, query } from '../router.ts';
 import { AppShell, PageHeader } from '../ui/shell.tsx';
 import { Button } from '../ui/button.tsx';
@@ -53,7 +52,7 @@ export default function Rooms(_: { params: Record<string, string> }) {
       <PageHeader
         title="Rooms"
         description="Public rooms open right now. Check the mode and region before you join: Live and Studio rooms work best with players nearby."
-        actions={<Button variant="primary" icon="plus" href={me.value ? '/rooms/new' : '/login?next=%2Frooms%2Fnew'}>Create room</Button>}
+        actions={<Button variant="primary" icon="plus" href="/rooms/new">Create room</Button>}
       />
 
       <form class={'panel filters' + (open ? ' is-open' : '')} role="search" aria-label="Filter rooms" onSubmit={(e) => { e.preventDefault(); setFilter('q', search.trim()); }}>
@@ -91,7 +90,7 @@ export default function Rooms(_: { params: Record<string, string> }) {
               icon="rooms"
               title={active ? 'No rooms match these filters' : 'No public rooms open right now'}
               actions={<>
-                <Button variant="primary" icon="plus" href={me.value ? '/rooms/new' : '/login?next=%2Frooms%2Fnew'}>Open a room</Button>
+                <Button variant="primary" icon="plus" href="/rooms/new">Open a room</Button>
                 {active > 0 && <Button onClick={() => { setSearch(''); navigate('/rooms', true); }}>Clear filters</Button>}
               </>}
             >

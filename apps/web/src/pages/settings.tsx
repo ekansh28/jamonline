@@ -1,5 +1,5 @@
-import { useState } from 'preact/hooks';
-import type { SelfUser } from '@jam/protocol';
+import { useEffect, useState } from 'preact/hooks';
+import { LIMITS, type SelfUser } from '@jam/protocol';
 import { api, HttpError } from '../api.ts';
 import { me } from '../session.ts';
 import { navigate } from '../router.ts';
@@ -59,19 +59,20 @@ export default function Settings(_: { params: Record<string, string> }) {
         <section class="settings-section" aria-labelledby="s-account">
           <header><h2 id="s-account">Account</h2></header>
           <div class="settings-body">
+            {user.guest && <KeepProfile />}
             <dl class="kv">
-              <dt>Username</dt><dd>@{user.handle}</dd>
+              {!user.guest && <><dt>Username</dt><dd>@{user.handle}</dd></>}
               <dt>Member since</dt><dd>{dateFmt.format(user.createdAt)}</dd>
             </dl>
             <div class="cluster">
               <Button icon="user" href={'/u/' + user.handle}>Edit profile</Button>
-              <Button icon="logout" variant="ghost" onClick={logout}>Log out</Button>
+              <Button icon="logout" variant="ghost" onClick={logout}>{user.guest ? 'Sign out and forget me' : 'Log out'}</Button>
             </div>
           </div>
         </section>
       </div>
 
-      <DeleteAccount />
+      <DeleteAccount guest={!!user.guest} />
     </AppShell>
   );
 }
@@ -114,7 +115,46 @@ function PrivacySection({ user }: { user: SelfUser }) {
   );
 }
 
-function DeleteAccount() {
+/** No-login profile: add a username and password to keep it and use it on other devices. */
+function KeepProfile() {
+  const [handle, setHandle] = useState('');
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState<{ handle?: string; pw?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (location.hash === '#keep') document.getElementById('keep-handle')?.focus(); }, []);
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    const h = LIMITS.handle;
+    const errs: typeof err = {};
+    if (handle.length < h.min || handle.length > h.max || !h.re.test(handle)) errs.handle = `${h.min}-${h.max} characters: a-z, 0-9 and _`;
+    if (pw.length < LIMITS.password.min) errs.pw = `Use at least ${LIMITS.password.min} characters.`;
+    setErr(errs);
+    if (Object.keys(errs).length) return;
+    setBusy(true);
+    try {
+      me.value = (await api.claim({ handle, password: pw })).user;
+      toast('Saved. Log in with @' + handle + ' on any device.');
+    } catch (x) {
+      if (x instanceof HttpError && x.status === 409) setErr({ handle: 'That username is taken. Try another.' });
+      else setErr({ form: errorMessage(x) });
+    } finally { setBusy(false); }
+  };
+  return (
+    <form id="keep" class="stack gap-3" onSubmit={submit} noValidate aria-labelledby="keep-title">
+      <h3 id="keep-title" class="text-md">Use this profile on other devices</h3>
+      <p class="text-sm muted">You're using Jamonline without an account; your profile lives in this browser. Optional: add a username and password to keep it if you clear your browser, and to log in elsewhere. Nothing else changes.</p>
+      <Field id="keep-handle" label="Username" error={err.handle} hint={`${LIMITS.handle.min}-${LIMITS.handle.max} characters: a-z, 0-9 and _`}>
+        <Input value={handle} onInput={(e) => setHandle(e.currentTarget.value.toLowerCase().trim())} autocomplete="username" autocapitalize="none" spellcheck={false} maxLength={LIMITS.handle.max} />
+      </Field>
+      <Field label="Password" error={err.pw ?? err.form}>
+        <Input type="password" value={pw} onInput={(e) => setPw(e.currentTarget.value)} autocomplete="new-password" maxLength={LIMITS.password.max} />
+      </Field>
+      <div><Button type="submit" variant="primary" loading={busy}>Save username and password</Button></div>
+    </form>
+  );
+}
+
+function DeleteAccount({ guest }: { guest: boolean }) {
   const [open, setOpen] = useState(false);
   const [pw, setPw] = useState('');
   const [err, setErr] = useState<string | null>(null);
@@ -122,10 +162,10 @@ function DeleteAccount() {
   const close = () => { setOpen(false); setPw(''); setErr(null); };
   const submit = async (e: Event) => {
     e.preventDefault();
-    if (!pw) { setErr('Enter your password to confirm.'); return; }
+    if (!guest && !pw) { setErr('Enter your password to confirm.'); return; }
     setBusy(true);
     try {
-      await api.deleteAccount(pw);
+      await api.deleteAccount(guest ? undefined : pw);
       me.value = null;
       navigate('/', true);
       toast('Your account has been deleted.');
@@ -141,12 +181,14 @@ function DeleteAccount() {
         <p class="text-sm muted">Permanently removes your account and profile from Jamonline. Recordings stored in your browser are not affected; download any you want to keep.</p>
         <div><Button variant="danger" icon="trash" onClick={() => setOpen(true)}>Delete account</Button></div>
       </div>
-      <Dialog open={open} onClose={close} size="sm" title="Delete your account?" description="This is permanent. Enter your password to confirm."
+      <Dialog open={open} onClose={close} size="sm" title="Delete your account?" description={guest ? 'This is permanent. Your profile, rooms and connections are removed.' : 'This is permanent. Enter your password to confirm.'}
         footer={<><Button variant="ghost" onClick={close}>Keep account</Button><Button variant="danger" type="submit" form="del-form" loading={busy}>Delete permanently</Button></>}>
         <form id="del-form" class="stack gap-4" onSubmit={submit} noValidate>
-          <Field label="Password" error={err}>
-            <Input type="password" autocomplete="current-password" value={pw} autofocus onInput={(e) => setPw(e.currentTarget.value)} />
-          </Field>
+          {guest ? err && <p class="text-sm" role="alert">{err}</p> : (
+            <Field label="Password" error={err}>
+              <Input type="password" autocomplete="current-password" value={pw} autofocus onInput={(e) => setPw(e.currentTarget.value)} />
+            </Field>
+          )}
         </form>
       </Dialog>
     </section>
