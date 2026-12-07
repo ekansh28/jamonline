@@ -182,22 +182,21 @@
   .meter-vertical.is-stereo { width: calc(var(--thick) * 2 + 2px); }
   .meter-horizontal { height: var(--thick); width: 100%; flex-direction: column; }
   .meter-horizontal.is-stereo { height: calc(var(--thick) * 2 + 2px); }
+  /* The coloured scale never moves; a cover slides over it with a transform, so a level change is a
+     compositor update with no repaint or layout (meters change every frame). */
   .meter-fill { position: absolute; inset: 0; }
-  .meter-vertical .meter-fill {
-    background: linear-gradient(to top, var(--level-ok) 0 calc(var(--hot) * 100%), var(--level-hot) 0 calc(var(--clip) * 100%), var(--level-clip) 0);
-    clip-path: inset(calc((1 - var(--lvl)) * 100%) 0 0 0);
-  }
-  .meter-horizontal .meter-fill {
-    background: linear-gradient(to right, var(--level-ok) 0 calc(var(--hot) * 100%), var(--level-hot) 0 calc(var(--clip) * 100%), var(--level-clip) 0);
-    clip-path: inset(0 calc((1 - var(--lvl)) * 100%) 0 0);
-  }
-  /* 0 dBFS mark: only shown when the scale has room above full scale (fader-taper meters). */
-  .meter-vertical::after { content: ""; position: absolute; left: -2px; right: -2px; height: 1px; bottom: calc(var(--zero) * 100%); background: var(--line-3); pointer-events: none; }
-  .meter-horizontal::after { content: none; }
-  .meter-peak { --pk: 0; position: absolute; background: var(--text-1); opacity: 0.9; transition: opacity 0.2s; }
-  .meter-peak.is-hot { background: var(--level-clip); }
-  .meter-vertical .meter-peak { left: 0; right: 0; height: 2px; bottom: calc(var(--pk) * 100% - 1px); }
-  .meter-horizontal .meter-peak { top: 0; bottom: 0; width: 2px; left: calc(var(--pk) * 100% - 1px); }
+  .meter-vertical .meter-fill { background: linear-gradient(to top, var(--level-ok) 0 calc(var(--hot) * 100%), var(--level-hot) 0 calc(var(--clip) * 100%), var(--level-clip) 0); }
+  .meter-horizontal .meter-fill { background: linear-gradient(to right, var(--level-ok) 0 calc(var(--hot) * 100%), var(--level-hot) 0 calc(var(--clip) * 100%), var(--level-clip) 0); }
+  .meter-fill::after { content: ""; position: absolute; inset: 0; background: var(--level-off); will-change: transform; }
+  .meter-vertical .meter-fill::after { inset: -1px 0 0 0; transform-origin: top; transform: scaleY(calc(1 - var(--lvl, 0))); }
+  .meter-horizontal .meter-fill::after { inset: 0 -1px 0 0; transform-origin: right; transform: scaleX(calc(1 - var(--lvl, 0))); }
+  .meter-peak { --pk: 0; position: absolute; inset: 0; pointer-events: none; will-change: transform; }
+  .meter-peak::before { content: ""; position: absolute; background: var(--text-1); opacity: 0.9; }
+  .meter-peak.is-hot::before { background: var(--level-clip); }
+  .meter-vertical .meter-peak { transform: translateY(calc((1 - var(--pk)) * 100%)); }
+  .meter-vertical .meter-peak::before { left: 0; right: 0; top: -1px; height: 2px; }
+  .meter-horizontal .meter-peak { transform: translateX(calc((var(--pk) - 1) * 100%)); }
+  .meter-horizontal .meter-peak::before { top: 0; bottom: 0; right: -1px; width: 2px; }
   .meter.is-clip .meter-bar { box-shadow: inset 0 2px 0 var(--level-clip); }
   .meter-horizontal.is-clip .meter-bar { box-shadow: inset -2px 0 0 var(--level-clip); }
 

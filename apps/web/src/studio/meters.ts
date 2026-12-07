@@ -21,9 +21,13 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 let raf = 0;
-let minGapMs = 0, lastTick = 0;
+// 30 redraws a second by default: meters read the same to the eye and the browser does half the work.
+export const METER_HZ = 30;
+let minGapMs = 1000 / METER_HZ - 2, lastTick = 0;
 /** Cap meter redraws (low power: 15 per second). 0 = every frame. */
 export function setMeterRate(hz: number) { minGapMs = hz > 0 ? 1000 / hz - 2 : 0; }
+/** Back to the default rate. */
+export const resetMeterRate = () => setMeterRate(METER_HZ);
 
 function tick(t: number) {
   raf = 0;

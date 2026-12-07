@@ -396,12 +396,18 @@ export function Meter({ db, right, peak, min = -60, map, orientation = 'vertical
 
   useEffect(() => {
     let l = -Infinity, r = -Infinity;
-    const clip = () => root.current?.classList.toggle('is-clip', Math.max(l, r) >= -0.1);
-    const u1 = db.subscribe((v) => { l = v; fillL.current?.style.setProperty('--lvl', String(toPos(v))); clip(); });
-    const u2 = right?.subscribe((v) => { r = v; fillR.current?.style.setProperty('--lvl', String(toPos(v))); clip(); });
+    // Write only visible changes (1/400 of the scale): fewer style recalcs when the level hovers.
+    const q = (v: number) => String(Math.round(toPos(v) * 400) / 400);
+    const last = new Map<HTMLElement, string>();
+    const put = (el: HTMLElement | null, k: string, v: string) => { if (el && last.get(el) !== v) { last.set(el, v); el.style.setProperty('--' + k, v); } };
+    let clipped = false;
+    const clip = () => { const c = Math.max(l, r) >= -0.1; if (c !== clipped) { clipped = c; root.current?.classList.toggle('is-clip', c); } };
+    const u1 = db.subscribe((v) => { l = v; put(fillL.current, 'lvl', q(v)); clip(); });
+    const u2 = right?.subscribe((v) => { r = v; put(fillR.current, 'lvl', q(v)); clip(); });
     const u3 = peak?.subscribe((v) => {
-      hold.current?.style.setProperty('--pk', String(toPos(v)));
-      hold.current?.classList.toggle('is-hot', v >= -6);
+      put(hold.current, 'pk', q(v));
+      const hot = v >= -6;
+      if (hold.current && hold.current.classList.contains('is-hot') !== hot) hold.current.classList.toggle('is-hot', hot);
     });
     return () => { u1(); u2?.(); u3?.(); };
   }, [db, right, peak, min, map]);

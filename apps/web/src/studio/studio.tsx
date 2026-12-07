@@ -14,7 +14,7 @@ import { Badge, LatencyBadge } from '../ui/badge.tsx';
 import { Fader, PanKnob, Meter, faderPos, formatDb } from '../ui/slider-controls.tsx';
 import { rememberMaster, rememberStrip } from './mix-memory.ts';
 import { diagnose, type HealthInput } from './health.ts';
-import { setMeterRate, type MeterWatch } from './meters.ts';
+import { resetMeterRate, setMeterRate, type MeterWatch } from './meters.ts';
 import { Field, Input } from '../ui/field.tsx';
 import { Toaster, toast } from '../ui/toast.tsx';
 import { Alert } from '../ui/empty-state.tsx';
@@ -152,7 +152,7 @@ function LiveStudio({ s }: { s: JamSession }) {
     if (!s.lowPower) return;
     setMeterRate(LOW_POWER.meterHz);
     document.documentElement.classList.add('low-power');
-    return () => { setMeterRate(0); document.documentElement.classList.remove('low-power'); };
+    return () => { resetMeterRate(); document.documentElement.classList.remove('low-power'); };
   }, []);
   // On a phone the mixer sits below the stage: bring it into view when it is opened, not just render it off-screen.
   useEffect(() => mixerOpen.subscribe((open) => {
