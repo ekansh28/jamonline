@@ -27,7 +27,7 @@ export const isMusicianRole = (r: Role) => r !== 'spectator';
 
 
 /** Per-socket state, kept in the socket's attachment so it survives hibernation. */
-interface Attachment { peer: Peer; joinSeq: number; historyId: number; caps?: FeedCaps; detached?: boolean }
+interface Attachment { peer: Peer; joinSeq: number; caps?: FeedCaps; detached?: boolean }
 interface Conn { ws: WebSocket; att: Attachment }
 interface StoredChat { line: ChatLine; userId: string }
 interface LinkStats { rttMs: number; jitterMs: number; lossPct: number; relayed: boolean; at: number }
@@ -43,7 +43,14 @@ export interface AdmitRequest {
   access: { status: number; code: string; message: string } | null;
   /** The room's row, already loaded by the Worker, so a fresh room object needs no Store lookup. */
   room?: RoomRow;
+  /** The room's bans, loaded in the same Store trip as `room`. */
+  bans?: string[];
+  /** Who is joining, so the socket that follows needs no Store lookup before its welcome. */
+  joiner?: Joiner;
 }
+export interface Joiner { id: string; display_name: string; instruments: string; blocked: string[] }
+/** How long an admitted joiner's details stay usable for their socket. */
+const JOINER_TTL_MS = 60_000;
 
 class MsgError extends Error {
   code: string;
@@ -98,6 +105,8 @@ export class Room extends DurableObject<Env> {
   private peers = new Map<string, Conn>();
   private chat: StoredChat[] = [];
   private bans = new Set<string>();
+  private joiners = new Map<string, { joiner: Joiner; until: number }>();
+  private historyChain: Promise<void> = Promise.resolve();
   private reservations = new Map<string, Reservation>();
   private nonces = new Map<string, number>(); // consumed ticket nonce -> exp
   private seq = 0;
@@ -142,7 +151,7 @@ export class Room extends DurableObject<Env> {
   // ---------- persistence ----------
 
   /** Loads the room's D1 row on first use. Returns false if the room does not exist. */
-  private async ensure(roomId: string, known?: RoomRow): Promise<boolean> {
+  private async ensure(roomId: string, known?: RoomRow, knownBans?: string[]): Promise<boolean> {
     if (this.meta && this.state) return true;
     const row = known?.id === roomId ? known : await this.db.get<RoomRow>(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, roomId);
     if (!row) return false;
@@ -158,8 +167,10 @@ export class Room extends DurableObject<Env> {
       metronome: { running: false, startAt: 0 },
       recording: { active: false, by: null, startAt: 0 },
     };
-    const banRows = await this.db.all<{ user_id: string }>('SELECT user_id FROM room_bans WHERE room_id = ?', roomId);
-    for (const b of banRows) this.bans.add(b.user_id);
+    const bans = known?.id === roomId && knownBans
+      ? knownBans
+      : (await this.db.all<{ user_id: string }>('SELECT user_id FROM room_bans WHERE room_id = ?', roomId)).map((b) => b.user_id);
+    for (const b of bans) this.bans.add(b);
     await this.ctx.storage.put({ meta: this.meta, state: this.state, bans: [...this.bans] });
     return true;
   }
@@ -261,8 +272,13 @@ export class Room extends DurableObject<Env> {
   /** Decides whether `userId` may enter and with which role (before a ticket is issued). */
   admit(req: AdmitRequest): Promise<AdmitResult> {
     return this.serial(async () => {
-      if (!(await this.ensure(req.roomId, req.room))) return { ok: false, status: 404, code: 'not_found', message: 'Room not found' };
+      if (!(await this.ensure(req.roomId, req.room, req.bans))) return { ok: false, status: 404, code: 'not_found', message: 'Room not found' };
       if (this.bans.has(req.userId)) return { ok: false, status: 403, code: 'banned', message: 'You were removed from this room' };
+      if (req.joiner?.id === req.userId) {
+        const now = Date.now();
+        for (const [k, j] of this.joiners) if (j.until <= now) this.joiners.delete(k);
+        this.joiners.set(req.userId, { joiner: req.joiner, until: now + JOINER_TTL_MS });
+      }
       const existing = this.peerByUser(req.userId);
       const reservation = this.validReservation(req.userId);
       if (existing) return { ok: true, role: existing.att.peer.role };
@@ -354,17 +370,25 @@ export class Room extends DurableObject<Env> {
     const roomOk = await this.ensure(t.roomId);
     if (!roomOk) return this.fail(ws, 'not_found', 'Room or user no longer exists');
     if (this.bans.has(t.userId)) return this.fail(ws, 'banned', 'You were removed from this room');
-    // One Store round trip for everything a join needs: the user, a history row, and their block list.
-    const [userRes, insRes, blockRes] = await this.db.batch([
-      this.db.prep('SELECT id, display_name, instruments FROM users WHERE id = ?', t.userId),
-      this.db.prep('INSERT INTO history (user_id, room_id, room_name, joined_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)',
-        t.userId, t.roomId, this.state!.name, Date.now(), t.userId),
-      this.db.prep('SELECT blocked_id FROM blocks WHERE blocker_id = ?', t.userId),
-    ]);
-    const user = (userRes.results as Pick<UserRow, 'id' | 'display_name' | 'instruments'>[])[0];
+    // Usually the join API already sent who this is (see admit), so the welcome waits on no Store trip.
+    // Otherwise (the room object restarted in between, or a reconnect) one trip fetches it.
+    const pre = this.joiners.get(t.userId);
+    this.joiners.delete(t.userId);
+    let user: Pick<UserRow, 'id' | 'display_name' | 'instruments'> | undefined;
+    let blocked: string[];
+    if (pre && pre.until > Date.now()) {
+      user = pre.joiner;
+      blocked = pre.joiner.blocked;
+    } else {
+      const [userRes, blockRes] = await this.db.batch([
+        this.db.prep('SELECT id, display_name, instruments FROM users WHERE id = ?', t.userId),
+        this.db.prep('SELECT blocked_id FROM blocks WHERE blocker_id = ?', t.userId),
+      ]);
+      user = (userRes.results as Pick<UserRow, 'id' | 'display_name' | 'instruments'>[])[0];
+      blocked = (blockRes.results as { blocked_id: string }[]).map((r) => r.blocked_id);
+    }
     if (!user) return this.fail(ws, 'not_found', 'Room or user no longer exists');
-    const historyId = insRes.meta.changes ? Number(insRes.meta.last_row_id) : 0;
-    const blockedByMe = new Set((blockRes.results as { blocked_id: string }[]).map((r) => r.blocked_id));
+    const blockedByMe = new Set(blocked);
 
     const replaced = this.peerByUser(user.id);
     let role: Role = t.role;
@@ -376,7 +400,7 @@ export class Room extends DurableObject<Env> {
       role = replaced.att.peer.role;
       instrument = replaced.att.peer.instrument;
       send(replaced.ws, { t: 'error', code: 'replaced', message: 'You joined from another tab or device' });
-      await this.leaveHistory(replaced);
+      this.leaveHistory(replaced);
       replaced.att.detached = true;
       this.setAttachment(replaced);
       this.peers.delete(replaced.att.peer.id);
@@ -402,7 +426,7 @@ export class Room extends DurableObject<Env> {
       id: newId(6), userId: user.id, name: user.display_name, role, instrument,
       color: replaced ? replaced.att.peer.color : this.pickColor(), ready: false, muted: false,
     };
-    const conn: Conn = { ws, att: { peer, joinSeq: this.seq, historyId, caps } };
+    const conn: Conn = { ws, att: { peer, joinSeq: this.seq, caps } };
     if (role === 'spectator') peer.up = null;
     this.peers.set(peer.id, conn);
     this.updateFeed(conn);
@@ -418,13 +442,26 @@ export class Room extends DurableObject<Env> {
       chat: this.chat.filter((c) => !blockedByMe.has(c.userId)).map((c) => c.line),
     });
     this.broadcast({ t: 'peer-join', peer }, peer.id);
+    // Listening history is written after the welcome, in order with every other history write.
+    const roomName = this.state!.name;
+    this.history(() => this.db.run(
+      'INSERT INTO history (user_id, room_id, room_name, joined_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)',
+      user.id, t.roomId, roomName, Date.now(), user.id));
     log(this.env, { msg: 'ws_join', room: t.roomId, peer: peer.id, role });
   }
 
-  private async leaveHistory(c: Conn) {
-    try {
-      await this.db.run('UPDATE history SET left_at = ? WHERE id = ? AND left_at IS NULL', Date.now(), c.att.historyId);
-    } catch { /* row may be gone */ }
+  /** Runs history writes one after another (a leave never overtakes its join), off the join's path. */
+  private history(write: () => Promise<unknown>): Promise<void> {
+    this.historyChain = this.historyChain.then(write).then(() => {}, () => { /* row may be gone */ });
+    return this.historyChain;
+  }
+
+  private leaveHistory(c: Conn) {
+    const { userId } = c.att.peer;
+    const roomId = this.meta?.roomId;
+    if (!roomId) return Promise.resolve();
+    return this.history(() => this.db.run(
+      'UPDATE history SET left_at = ? WHERE user_id = ? AND room_id = ? AND left_at IS NULL', Date.now(), userId, roomId));
   }
 
   /** Removes a peer: history, peer-leave, reconnect reservation, host handover, D1 mirror. */
@@ -432,7 +469,7 @@ export class Room extends DurableObject<Env> {
     if (c.att.detached) return;
     c.att.detached = true;
     this.setAttachment(c);
-    if (recordHistory) await this.leaveHistory(c);
+    if (recordHistory) this.leaveHistory(c);
     const peer = c.att.peer;
     if (!this.peers.delete(peer.id)) return;
     this.dropStats(peer.id);

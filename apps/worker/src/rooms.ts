@@ -137,18 +137,19 @@ export function roomRoutes(r: Router) {
     const invite = b64url(randomBytes(12)); // 16 chars, 96 bits
     const now = Date.now();
     const db = new Db(ctx.env.DB);
-    await db.run(
+    // Insert and read back in one Store trip.
+    const [, created] = await db.batch([db.prep(
       `INSERT INTO rooms (id, name, description, mode, visibility, pw_hash, capacity, genre, skill, language, region, bpm, ts_num, ts_den,
         interval_bars, locked, invite_code, creator_id, creator_name, created_at, last_active_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
       id, name, description, mode, visibility, pwHash, capacity, genre, skill, language, region, bpm, ts[0], ts[1],
       intervalBars, invite, ctx.user.id, ctx.user.display_name, now, now,
-    );
+    ), db.prep(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, id)]);
     log(ctx.env, { msg: 'room_create', room: id, visibility });
     ctx.status = 201;
-    const res: CreateRoomResponse = { room: summary((await getRoom(db, id))!), inviteCode: invite };
+    const res: CreateRoomResponse = { room: summary(created.results[0] as RoomRow), inviteCode: invite };
     return res;
-  });
+  }, { reuseSession: true });
 
   // Lets the creator or a current host/mod re-fetch the invite code (e.g. after host handover).
   r.authed('GET', '/api/rooms/:id/invite', async (ctx) => {
@@ -174,11 +175,15 @@ export function roomRoutes(r: Router) {
     // which can sit on another continent). See bench/wan-probe.mjs.
     const db = new Db(ctx.env.DB);
     const day = new Date().toISOString().slice(0, 10);
-    const [roomRes, retRes, liveRes, usedRes] = await db.batch([
+    // The room's bans and the joiner's block list ride along too, so the room object needs no Store
+    // trip of its own before it welcomes them.
+    const [roomRes, retRes, liveRes, usedRes, banRes, blockRes] = await db.batch([
       db.prep(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, ctx.params.id),
       db.prep('SELECT 1 AS x FROM history WHERE user_id = ? AND room_id = ? AND left_at IS NULL', user.id, ctx.params.id),
       db.prep('SELECT COALESCE(SUM(occupancy), 0) AS n FROM rooms WHERE occupancy > 0'),
       db.prep('SELECT joins FROM usage_daily WHERE day = ?', day),
+      db.prep('SELECT user_id FROM room_bans WHERE room_id = ?', ctx.params.id),
+      db.prep('SELECT blocked_id FROM blocks WHERE blocker_id = ?', user.id),
     ]);
     const row = roomRes.results[0] as RoomRow | undefined;
     if (!row) throw new HttpError(404, 'not_found', 'Room not found');
@@ -210,7 +215,14 @@ export function roomRoutes(r: Router) {
         if (used >= dailyJoinLimit) throw new HttpError(503, 'daily_limit', "Jamonline has reached today's free usage limit. Try again after midnight UTC.");
       }
     }
-    const admit = await roomStub(ctx.env, row.id).admit({ roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access, room: row });
+    const admit = await roomStub(ctx.env, row.id).admit({
+      roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access, room: row,
+      bans: (banRes.results as { user_id: string }[]).map((r) => r.user_id),
+      joiner: {
+        id: user.id, display_name: user.display_name, instruments: user.instruments,
+        blocked: (blockRes.results as { blocked_id: string }[]).map((r) => r.blocked_id),
+      },
+    });
     if (!admit.ok) throw new HttpError(admit.status, admit.code, admit.message);
     if (dailyJoinLimit > 0 && !returning) {
       ctx.exec.waitUntil(db.run('INSERT INTO usage_daily (day, joins) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET joins = joins + 1', day).catch(() => {}));
@@ -221,5 +233,5 @@ export function roomRoutes(r: Router) {
       room: summary(row),
     };
     return res;
-  });
+  }, { reuseSession: true });
 }

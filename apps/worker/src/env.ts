@@ -11,6 +11,8 @@ export interface Env {
   /** D1-compatible facade over the Store Durable Object (installed by ensureDb), or a real D1 binding. */
   DB: D1Database;
   STORE?: DurableObjectNamespace<Store>;
+  /** Local measuring only: simulated delay per Store round trip (ms). */
+  DEV_STORE_DELAY_MS?: string;
   /** Tests only: enables POST /__test/sql. */
   TEST_SQL?: string;
   ROOM: DurableObjectNamespace<Room>;

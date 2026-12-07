@@ -36,6 +36,7 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 | Headers | Clickjacking, sniffing, cross-origin leaks | CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` (microphone/midi self only), COOP `same-origin` + COEP `require-corp` (needed for SharedArrayBuffer) | ✅ |
 | Secrets | Ticket/TURN keys in code or client | Worker: `wrangler secret put SECRET`, `TURN_SECRET` / Cloudflare TURN API token; Node: env vars. Nothing privileged in the client bundle; a random per-boot key is used (with a warning) if `SECRET` is missing | ✅ |
 | DoS | Room/account spam | Room creation 10 per 10 min per user; join 30/min; Worker uses the rate-limiting binding (per location, best effort) | 🟡 |
+| Sessions | Revoked session still used | Logout deletes the session row and forgets it in that instance. To save a Store round trip, GETs plus room create and room join may reuse a lookup the same instance made up to `SESSION_CACHE_MS` (30 s) earlier, so a session revoked on another instance can still do those for at most 30 s. Every other write asks the Store | 🟡 |
 | Logging | Sensitive data in logs | Structured JSON; never logs passwords, tokens, cookies; IPs truncated | ✅ |
 
 ## 3. Open items (ordered)

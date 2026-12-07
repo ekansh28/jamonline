@@ -35,7 +35,9 @@ export type AuthedCtx = Ctx & { user: UserRow };
 export type Handler = (ctx: Ctx) => unknown;
 export type AuthedHandler = (ctx: AuthedCtx) => unknown;
 
-interface Route { method: string; parts: string[]; auth: boolean; handler: Handler }
+/** `reuseSession`: this write may use a session lookup this instance made in the last SESSION_CACHE_MS
+ *  (it changes nothing about the user, and a stale view is at most that old). */
+interface Route { method: string; parts: string[]; auth: boolean; handler: Handler; reuseSession?: boolean }
 
 export class Router {
   private routes: Route[] = [];
@@ -46,8 +48,8 @@ export class Router {
   }
 
   /** Route that requires a logged-in user. */
-  authed(method: string, pattern: string, handler: AuthedHandler) {
-    this.routes.push({ method, parts: split(pattern), auth: true, handler: handler as Handler });
+  authed(method: string, pattern: string, handler: AuthedHandler, opts: { reuseSession?: boolean } = {}) {
+    this.routes.push({ method, parts: split(pattern), auth: true, handler: handler as Handler, reuseSession: opts.reuseSession });
   }
 
   match(method: string, path: string): { route: Route; params: Record<string, string> } | 'method' | null {

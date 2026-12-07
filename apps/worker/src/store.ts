@@ -106,8 +106,13 @@ function toP(v: unknown): P {
   throw new TypeError('Unsupported SQL parameter type: ' + typeof v);
 }
 
-export function storeDb(ns: DurableObjectNamespace<Store>): D1Database {
-  const stub: GetStub = () => ns.get(ns.idFromName('main')) as unknown as StoreStub;
+export function storeDb(ns: DurableObjectNamespace<Store>, delayMs = 0): D1Database {
+  const real = () => ns.get(ns.idFromName('main')) as unknown as StoreStub;
+  // DEV_STORE_DELAY_MS (local measuring only): pretend the Store sits far away, one delay per round trip.
+  const wait = () => new Promise((r) => setTimeout(r, delayMs));
+  const stub: GetStub = delayMs > 0
+    ? () => { const s = real(); return { query: async (q, m) => { await wait(); return s.query(q, m); }, batch: async (b) => { await wait(); return s.batch(b); } }; }
+    : real;
   const db = {
     prepare: (sql: string) => new Prepared(stub, sql),
     batch: async (stmts: Prepared[]) => {
@@ -120,5 +125,5 @@ export function storeDb(ns: DurableObjectNamespace<Store>): D1Database {
 
 /** Installs env.DB (the facade) unless a real D1 binding is present. Idempotent. */
 export function ensureDb(env: Env): void {
-  if (!env.DB && env.STORE) env.DB = storeDb(env.STORE);
+  if (!env.DB && env.STORE) env.DB = storeDb(env.STORE, Number(env.DEV_STORE_DELAY_MS) || 0);
 }

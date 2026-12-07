@@ -82,7 +82,7 @@ async function handleApi(request: Request, env: Env, exec: ExecutionContext, url
   const m = router.match(method === 'HEAD' ? 'GET' : method, url.pathname);
   if (m === 'method') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
   if (!m) throw new HttpError(404, 'not_found', 'Not found');
-  const user = await sessionUser(new Db(env.DB), request, cfg.sessionCacheMs);
+  const user = await sessionUser(new Db(env.DB), request, cfg.sessionCacheMs, m.route.reuseSession === true);
   if (m.route.auth && !user) throw new HttpError(401, 'unauthorized', 'Please log in');
   const body = BODY_METHODS.has(method) ? await readJsonBody(request, cfg.bodyLimit) : undefined;
   const ctx: Ctx = {

@@ -30,12 +30,13 @@ const sessionMemo = new Map<string, { user: UserRow; until: number }>();
 
 /** `cacheMs` > 0 lets a GET reuse a lookup this instance made in the last `cacheMs`; any other request
  *  asks the Store and refreshes the memo, so writes (and reads right after your own writes) stay exact. */
-export async function sessionUser(db: Db, req: Request, cacheMs = 0): Promise<UserRow | null> {
+export async function sessionUser(db: Db, req: Request, cacheMs = 0, reuseOnWrite = false): Promise<UserRow | null> {
   const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE];
   if (!token || token.length > 128) return null;
   const hash = await sha256Hex(token);
   const now = Date.now();
-  const reuse = cacheMs > 0 && (req.method === 'GET' || req.method === 'HEAD');
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  const reuse = cacheMs > 0 && (read || reuseOnWrite);
   if (reuse) {
     const hit = sessionMemo.get(hash);
     if (hit && hit.until > now) return hit.user;
@@ -44,8 +45,8 @@ export async function sessionUser(db: Db, req: Request, cacheMs = 0): Promise<Us
     `SELECT ${PREFIXED_COLS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
     hash, now,
   );
-  // Only GETs fill the memo. A write may change the user (name, handle, deletion), so it clears the memo
-  // and the next GET asks the Store again.
+  // Only reads (and writes that leave the user alone) fill the memo. Any other write may change the user
+  // (name, handle, deletion), so it clears the memo and the next request asks the Store again.
   if (!reuse || !row) sessionMemo.delete(hash);
   else {
     if (sessionMemo.size > 5000) sessionMemo.clear();

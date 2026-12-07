@@ -52,9 +52,15 @@ describe('websocket signaling', () => {
     b.w.close();
     assert.equal((await a.w.next('peer-leave')).peerId, b.welcome.self.id);
     a.w.close();
-    const hist = (await guest.get('/api/history')).body.sessions;
+    // History is written after the welcome (off the join path); the leave closes the row.
+    let hist = (await guest.get('/api/history')).body.sessions;
+    for (let i = 0; i < 20 && hist[0]?.leftAt == null; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      hist = (await guest.get('/api/history')).body.sessions;
+    }
     assert.equal(hist[0].roomId, id);
     assert.equal(hist[0].roomName, 'Test Room');
+    assert.ok(hist[0].leftAt >= hist[0].joinedAt, 'leaving closes the history row');
   });
 
   test('signal is relayed only within the room, with server-set from', async () => {
