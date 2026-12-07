@@ -153,7 +153,7 @@
   .strip-master { margin-left: auto; --strip-color: var(--text-1); background: var(--surface-3); }
   .strip-head { width: 100%; display: flex; flex-direction: column; align-items: center; min-width: 0; }
   .strip-name { font-size: var(--fs-xs); font-weight: var(--fw-semibold); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .strip-sub { font-size: var(--fs-2xs); color: var(--text-3); }
+  .strip-sub { font-size: var(--fs-xs); color: var(--text-3); }
   .strip-top { height: 52px; display: flex; align-items: center; justify-content: center; }
   .strip-sub { min-height: 1.2em; }
   .strip.is-muted .fader-meter, .strip.is-muted .strip-name { opacity: 0.45; }
@@ -166,19 +166,19 @@
   .strip-toggle:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
   .strip-toggle.mute.on { background: var(--level-clip); border-color: var(--level-clip); color: var(--text-on-accent); }
   .strip-toggle.solo.on { background: var(--level-hot); border-color: var(--level-hot); color: #1a1400; }
-  .strip-lat { font-size: var(--fs-2xs); color: var(--text-2); }
+  .strip-lat { font-size: var(--fs-xs); color: var(--text-2); }
   .strip-lat.far { color: var(--level-hot); }
   .strip-peak {
-    font: 500 var(--fs-2xs)/1.4 var(--font-mono); font-variant-numeric: tabular-nums; min-width: 44px; padding: 1px 6px; cursor: pointer;
+    font: 500 var(--fs-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; min-width: 48px; min-height: 24px; padding: 0 6px; cursor: pointer;
     border-radius: var(--r-1); border: 1px solid transparent; background: var(--surface-inset); color: var(--text-3);
   }
   .strip-peak.hot { color: var(--level-hot); }
   .strip-peak.on { background: var(--level-clip); color: var(--text-on-accent); text-transform: uppercase; letter-spacing: var(--tracking-caps); font-weight: var(--fw-semibold); }
   .strip-peak:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
-  .strip-btn { font: inherit; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: var(--tracking-caps); padding: 4px 6px; background: var(--surface-3); color: var(--text-2); border: 1px solid var(--border); border-radius: var(--r-1); cursor: pointer; width: 100%; }
+  .strip-btn { font: inherit; font-size: var(--fs-xs); min-height: 28px; white-space: nowrap; padding: 4px 6px; background: var(--surface-3); color: var(--text-2); border: 1px solid var(--border); border-radius: var(--r-1); cursor: pointer; width: 100%; }
   .strip-btn.on { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent-line); }
-  .strip-mini { display: flex; flex-direction: column; align-items: center; font-size: var(--fs-2xs); color: var(--text-3); gap: 2px; width: 100%; }
-  .strip-mini input { width: 100%; accent-color: var(--accent); }
+  .strip-mini { display: flex; flex-direction: column; align-items: center; font-size: var(--fs-xs); color: var(--text-3); gap: 2px; width: 100%; }
+  .strip-mini input { width: 100%; height: 24px; margin: 0; accent-color: var(--accent); }
   .clip-lamp { font-size: var(--fs-2xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: var(--tracking-caps); min-height: 1.4em; padding: 0 6px; border-radius: var(--r-1); color: transparent; background: var(--surface-3); }
   .clip-lamp.on { color: var(--text-on-accent); background: var(--level-clip); }
 
@@ -294,8 +294,8 @@
 .count-in-label { font-size: 18px; font-weight: 600; color: var(--text-2); }
 .count-in-beat { font-size: 144px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--accent); min-height: 144px; }
 
-.stage-optout { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
-.stage-optout input { width: 16px; height: 16px; accent-color: var(--accent); }
+.stage-optout { display: inline-flex; align-items: center; min-height: 32px; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
+.stage-optout input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 
 /* Low power profile: no animations or transitions while in a session. */
 :root.low-power *, :root.low-power *::before, :root.low-power *::after { animation: none !important; transition: none !important; }
