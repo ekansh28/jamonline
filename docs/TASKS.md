@@ -70,7 +70,7 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 | T4.5 | MIDI input (Web MIDI; Chrome/Edge/Firefox only) | Audio | – | ⬜ | Safari lacks Web MIDI |
 | T4.6 | Optional virtual instruments | Audio | T4.5 | ⬜ | |
 | T4.7 | Optional video (off by default in Live Jam, separate connection) | Net, FE | T1.4 | ⬜ | |
-| T4.8 | FLAC and compressed (Opus/AAC via WebCodecs) export | Audio | T2.6 | ⬜ | |
+| T4.8 | FLAC and compressed (Opus/AAC via WebCodecs) export | Audio | T2.6 | ✅ | Recordings: WAV / FLAC (own encoder in a Worker, LPC, bit-exact vs ffmpeg) / Opus (WebCodecs + Ogg mux); test/export.test.ts, e2e/export.e2e.mjs |
 | T4.9 | Optional cloud recording upload (R2) with consent | BE | T2.6, T2.8 | ⬜ | |
 
 ## Phase 5: production readiness
