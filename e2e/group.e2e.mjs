@@ -19,12 +19,14 @@ async function person(label) {
   page.on('pageerror', (e) => console.log(`[${label}] pageerror`, e.message));
   return { ctx, page, label };
 }
-const count = (page, title) => page.locator('.studio-people .panel-title', { hasText: title }).locator('.count').textContent().then(Number, () => 0);
+// Musicians: the stage heading count. Listeners: the audience count (absent when 0).
+const SEL = { Musicians: '.stage-head .count', Listeners: '.audience-count' };
+const count = (page, title) => page.locator(SEL[title]).first().textContent({ timeout: 2000 }).then(Number, () => 0);
 const waitCount = (page, title, n, timeout = 25000) => page.waitForFunction(([t, n]) => {
-  const h = [...document.querySelectorAll('.studio-people .panel-title')].find((e) => e.textContent.startsWith(t));
-  return h && Number(h.querySelector('.count').textContent) === n;
-}, [title, n], { timeout }).then(() => true, () => false);
-const connectedLinks = (page) => page.evaluate(() => [...document.querySelectorAll('.path-table tbody td:last-child')].filter((td) => /Direct|Relayed/.test(td.textContent)).length);
+  const h = document.querySelector(t);
+  return h && Number(h.textContent) === n;
+}, [SEL[title], n], { timeout }).then(() => true, () => false);
+const connectedLinks = (page) => page.evaluate(() => [...document.querySelectorAll('.card-route')].filter((e) => /^Connected/.test(e.textContent)).length);
 
 // 1. Host: no sign-up, just a name.
 const host = await person('host');
@@ -54,9 +56,9 @@ for (let i = 1; i <= 5; i++) {
 }
 ok('6 musicians in the room (host sees 6)', await waitCount(host.page, 'Musicians', 6), String(await count(host.page, 'Musicians')));
 ok('last joiner also sees 6 musicians', await waitCount(players[5].page, 'Musicians', 6));
-const meshOk = await host.page.waitForFunction(() => [...document.querySelectorAll('.path-table tbody td:last-child')].filter((td) => /Direct|Relayed/.test(td.textContent)).length >= 5, null, { timeout: 45000 }).then(() => true, () => false);
+const meshOk = await host.page.waitForFunction(() => [...document.querySelectorAll('.card-route')].filter((e) => /^Connected/.test(e.textContent)).length >= 5, null, { timeout: 45000 }).then(() => true, () => false);
 ok('host has audio links to all 5 other musicians', meshOk, `${await connectedLinks(host.page)} connected`);
-const p5links = await players[5].page.waitForFunction(() => [...document.querySelectorAll('.path-table tbody td:last-child')].filter((td) => /Direct|Relayed/.test(td.textContent)).length >= 5, null, { timeout: 30000 }).then(() => true, () => false);
+const p5links = await players[5].page.waitForFunction(() => [...document.querySelectorAll('.card-route')].filter((e) => /^Connected/.test(e.textContent)).length >= 5, null, { timeout: 30000 }).then(() => true, () => false);
 ok('last joiner has audio links to all 5 others (full mesh)', p5links, `${await connectedLinks(players[5].page)} connected`);
 
 // 3. Listener from the listen-only link.
@@ -68,7 +70,7 @@ await listener.page.getByRole('button', { name: 'Listen to the jam' }).click();
 await listener.page.waitForSelector('.studio', { timeout: 15000 });
 ok('listen-only link joins as a listener', await waitCount(listener.page, 'Listeners', 1));
 ok('host sees 1 listener and still 6 musicians', (await waitCount(host.page, 'Listeners', 1)) && (await count(host.page, 'Musicians')) === 6);
-const lLinks = await listener.page.waitForFunction(() => [...document.querySelectorAll('.path-table tbody td:last-child')].filter((td) => /Direct|Relayed/.test(td.textContent)).length >= 6, null, { timeout: 45000 }).then(() => true, () => false);
+const lLinks = await listener.page.waitForFunction(() => [...document.querySelectorAll('.card-route')].filter((e) => /^Connected/.test(e.textContent)).length >= 6, null, { timeout: 45000 }).then(() => true, () => false);
 ok('listener receives audio from all 6 musicians', lLinks, `${await connectedLinks(listener.page)} connected`);
 const usesMic = await listener.page.evaluate(() => !!document.querySelector('.studio-banner.danger'));
 ok('listener page shows no input error (no microphone needed)', !usesMic);

@@ -48,10 +48,10 @@ await b.page.waitForSelector('.studio', { timeout: 15000 });
 ok('guest joins from invite link with one click (no account)', true, `click→studio ${Date.now() - tClick} ms, link→studio ${Date.now() - tInv} ms`);
 
 // Wait for a connected link with stats
-const linked = await a.page.waitForFunction(() => [...document.querySelectorAll('.path-table tbody td:last-child')].some((td) => /Direct|Relayed/.test(td.textContent)), null, { timeout: 20000 }).then(() => true, () => false);
+const linked = await a.page.waitForFunction(() => [...document.querySelectorAll('.card-route')].some((e) => /^Connected/.test(e.textContent)), null, { timeout: 20000 }).then(() => true, () => false);
 ok('peer link connected (A sees B)', linked);
-const route = await a.page.locator('.path-table tbody td:last-child').first().textContent().catch(() => '');
-ok('route reported', /Direct|Relayed/.test(route), route);
+const route = await a.page.locator('.card-route').filter({ hasText: /^Connected/ }).first().textContent().catch(() => '');
+ok('route reported', /directly|relay/.test(route), route);
 const isolated = await a.page.evaluate(() => crossOriginIsolated);
 ok('cross-origin isolated', isolated);
 
@@ -66,10 +66,13 @@ const levels = await a.page.evaluate(async () => {
 ok('remote audio reaches A mixer', levels > 0.05, `meter pos max ${levels.toFixed(2)}`);
 const lat = await a.page.locator('.strip-lat').first().textContent();
 ok('per-channel latency shown', /\d+ ms/.test(lat ?? ''), lat);
-const transport = await a.page.locator('.person-net').first().textContent();
-console.log('A person-net:', transport);
-console.log('A path row:', await a.page.locator('.path-table tbody tr').first().textContent());
+console.log('A path row:', await a.page.locator('.stage-card').nth(1).textContent());
+// Connection details dialog shows the full numbers
+await a.page.getByRole('button', { name: 'Connection details' }).click();
+const detailRow = await a.page.locator('.path-table tbody tr').first().textContent({ timeout: 5000 }).catch(() => '');
+ok('connection details dialog lists the path', /Direct|Relayed/.test(detailRow), detailRow);
 console.log('A device:', await a.page.locator('.overview-foot').textContent());
+await a.page.keyboard.press('Escape');
 
 // Chat
 await b.page.keyboard.press('c').catch(() => {});
@@ -90,7 +93,7 @@ await a.page.keyboard.press('Enter');
 const bpmB = await b.page.waitForFunction(() => document.querySelector('.tempo-input')?.value === '120', null, { timeout: 5000 }).then(() => true, () => false);
 ok('BPM change propagates', bpmB);
 // Non-host cannot edit tempo
-ok('guest tempo is read-only', await b.page.locator('.tempo-input').isDisabled());
+ok('guest tempo is read-only', (await b.page.locator('.tempo-input').getAttribute('readonly')) !== null);
 
 // Recording on A, consent notice on B
 await a.page.getByRole('button', { name: /Record stems/ }).click();
@@ -118,11 +121,11 @@ await b.page.waitForTimeout(400);
 await b.page.screenshot({ path: shots + 'studio-live-390.png', fullPage: true });
 
 // Moderation: host removes B
-await a.page.getByRole('button', { name: /^Moderate / }).first().click();
+await a.page.getByRole('button', { name: /^Options for / }).first().click();
 await a.page.getByRole('menuitem', { name: 'Remove from room' }).click();
 const kicked = await b.page.waitForFunction(() => /removed from this room/.test(document.body.textContent), null, { timeout: 6000 }).then(() => true, () => false);
 ok('kick ends guest session with message', kicked);
-const gone = await a.page.waitForFunction(() => !document.querySelector('.path-table'), null, { timeout: 6000 }).then(() => true, () => false);
+const gone = await a.page.waitForFunction(() => document.querySelectorAll('.stage-card').length === 1, null, { timeout: 6000 }).then(() => true, () => false);
 ok('host view drops kicked peer', gone);
 
 // Leave releases audio

@@ -82,7 +82,8 @@ export default function Rooms(_: { params: Record<string, string> }) {
         </span>
       </div>
 
-      <section aria-label="Room list" aria-busy={rooms.loading}>
+      <section aria-labelledby="room-list-title" aria-busy={rooms.loading}>
+        <h2 id="room-list-title" class="sr-only">Room list</h2>
         {rooms.loading && !rooms.data ? <Skeleton rows={4} height={84} />
           : rooms.error ? <ErrorState error={rooms.error} what="rooms" onRetry={rooms.reload} />
           : !list.length ? (

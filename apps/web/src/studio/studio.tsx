@@ -2,24 +2,24 @@
 // mode workspace, mixer console, collapsible chat. Performance mode hides everything but the essentials.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useSignal, useComputed } from '@preact/signals';
-import { LIMITS, type Peer, type RoomSummary } from '@jam/protocol';
+import { LIMITS, type RoomSummary } from '@jam/protocol';
 import { api } from '../api.ts';
 import { startWithName } from '../guest.ts';
 import { me, meLoaded } from '../session.ts';
 import { navigate, query } from '../router.ts';
 import { Button, IconButton } from '../ui/button.tsx';
-import { Icon, instrumentIcon } from '../ui/icons.tsx';
+import { Icon, type IconName } from '../ui/icons.tsx';
+import { Announcer, announce } from '../ui/announce.tsx';
 import { Badge, LatencyBadge } from '../ui/badge.tsx';
 import { Fader, PanKnob, Meter } from '../ui/slider-controls.tsx';
 import { Field, Input } from '../ui/field.tsx';
 import { Toaster, toast } from '../ui/toast.tsx';
 import { Alert } from '../ui/empty-state.tsx';
-import { Avatar } from '../ui/avatar.tsx';
 import { Dialog } from '../ui/dialog.tsx';
 import { Wordmark } from '../ui/shell.tsx';
 import { MODE_INFO, label, errorMessage } from '../ui/format.ts';
 import { JamSession, type RemoteInfo } from './session.ts';
-import { watchMeter } from './meters.ts';
+import { Stage, InviteDialog, ConnectionDetails, useAnnouncements, useMeter } from './stage.tsx';
 import { loadPrefs, savePrefs } from './prefs.ts';
 import { intervalMs, intervalProgress } from './interval.ts';
 import './studio.css';
@@ -139,28 +139,41 @@ function Lobby({ s, summary, loadErr }: { s: JamSession; summary: RoomSummary | 
 
 // ---------------------------------------------------------------------------
 function LiveStudio({ s }: { s: JamSession }) {
-  const chatOpen = useSignal(window.innerWidth > 1200);
+  const wide = window.innerWidth >= 1100;
+  const chatOpen = useSignal(window.innerWidth > 1280);
+  const mixerOpen = useSignal(wide);
   const perf = useSignal(false);
   const muted = useSignal(false);
   const showKeys = useSignal(false);
+  const showInvite = useSignal(false);
+  const showDetails = useSignal(false);
   const room = s.room.value!;
-  const self = s.self.value!;
   const remotes = [...s.remotes.value.values()];
   const musicians = remotes.filter((r) => r.peer.role !== 'spectator');
-  const listeners = remotes.filter((r) => r.peer.role === 'spectator');
+  useAnnouncements(s);
 
   useEffect(() => { s.setChatOpen(chatOpen.value); }, [chatOpen.value]);
+
+  const toggleMute = () => {
+    if (s.isSpectator) return;
+    muted.value = !muted.value;
+    s.setMuted(muted.value);
+    announce(muted.value ? 'Muted. Others cannot hear you.' : 'Unmuted. Others hear you.');
+  };
+  const toggleRec = () => (s.recordingLocal.value ? s.stopRecording() : s.startRecording());
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest('input, textarea, select, [contenteditable], [role=slider]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t.closest('input, textarea, select, [contenteditable], [role=slider], dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'm' && !s.isSpectator) { muted.value = !muted.value; s.setMuted(muted.value); }
+      if (k === 'm' && !s.isSpectator) toggleMute();
       else if (k === 'c') chatOpen.value = !chatOpen.value;
+      else if (k === 'x') mixerOpen.value = !mixerOpen.value;
+      else if (k === 'i') showInvite.value = true;
       else if (k === 'p') perf.value = !perf.value;
       else if (k === 'k' && s.isMod) s.toggleMetronome();
-      else if (k === 'r') (s.recordingLocal.value ? s.stopRecording() : s.startRecording());
+      else if (k === 'r') toggleRec();
       else if (k === 'b' && s.recordingLocal.value) { s.addMarker('Marker'); toast('Marker added'); }
       else if (k === '?') showKeys.value = true;
       else return;
@@ -179,57 +192,66 @@ function LiveStudio({ s }: { s: JamSession }) {
   const recorderName = room.recording.by ? (remotes.find((r) => r.peer.id === room.recording.by)?.peer.name ?? 'Someone') : null;
 
   return (
-    <div class={'studio' + (perf.value ? ' is-perf' : '') + (chatOpen.value ? ' chat-open' : '')}>
-      <TransportBar s={s} muted={muted.value} onMute={() => { muted.value = !muted.value; s.setMuted(muted.value); }}
-        perf={perf.value} onPerf={() => (perf.value = !perf.value)} chatOpen={chatOpen.value} onChat={() => (chatOpen.value = !chatOpen.value)} onKeys={() => (showKeys.value = true)} />
+    <div class={'studio' + (perf.value ? ' is-perf' : '') + (chatOpen.value ? ' chat-open' : '') + (mixerOpen.value || perf.value ? ' mixer-open' : '')}>
+      <TransportBar s={s} muted={muted.value} onMute={toggleMute} onRec={toggleRec}
+        chatOpen={chatOpen.value} onChat={() => (chatOpen.value = !chatOpen.value)}
+        mixerOpen={mixerOpen.value} onMixer={() => (mixerOpen.value = !mixerOpen.value)}
+        onInvite={() => (showInvite.value = true)} onDetails={() => (showDetails.value = true)} onKeys={() => (showKeys.value = true)} />
 
-      {s.status.value === 'reconnecting' && <div class="studio-banner warn" role="status"><Icon name="refresh" size={16} /> Connection to the room server dropped. Audio between musicians may continue; reconnecting…</div>}
-      {someoneRecording && <div class="studio-banner rec" role="status"><span class="rec-dot" aria-hidden="true" /> {recorderName} is recording this session on their device.</div>}
-      {s.inputLost.value && <div class="studio-banner danger" role="alert"><Icon name="alert" size={16} /> Your audio input disconnected. <Button size="sm" variant="secondary" onClick={() => s.reopenInput().catch((e) => toast.error(errorMessage(e)))}>Reconnect input</Button></div>}
+      <main id="main" class="studio-work" tabIndex={-1} aria-labelledby="studio-title">
+        <h1 id="studio-title" class="sr-only">{s.summary.value?.name ?? 'Studio'}, {MODE_INFO[room.mode].label}</h1>
+        {s.status.value === 'reconnecting' && <div class="studio-banner warn" role="status"><Icon name="refresh" size={16} /> Lost the connection to the room server. Audio between musicians may keep going; reconnecting…</div>}
+        {someoneRecording && <div class="studio-banner rec" role="status"><span class="rec-dot" aria-hidden="true" /> {recorderName} is recording this session on their device.</div>}
+        {s.inputLost.value && <div class="studio-banner danger" role="alert"><Icon name="alert" size={16} /> Your audio input disconnected. <Button size="sm" variant="secondary" onClick={() => s.reopenInput().catch((e) => toast.error(errorMessage(e)))}>Reconnect input</Button></div>}
+        {room.mode === 'interval' && <IntervalView s={s} />}
+        <Stage s={s} onInvite={() => (showInvite.value = true)} />
+      </main>
 
-      <aside class="studio-people" aria-label="Participants">
-        <h2 class="panel-title">Musicians <span class="count">{musicians.length + (self.role !== 'spectator' ? 1 : 0)}</span></h2>
-        <ul class="people">
-          {self.role !== 'spectator' && <PersonRow peer={self} you />}
-          {musicians.map((r) => <PersonRow key={r.peer.id} peer={r.peer} info={r} s={s} />)}
-        </ul>
-        {(listeners.length > 0 || self.role === 'spectator') && (
-          <>
-            <h2 class="panel-title">Listeners <span class="count">{listeners.length + (self.role === 'spectator' ? 1 : 0)}</span></h2>
-            <ul class="people">
-              {self.role === 'spectator' && <PersonRow peer={self} you />}
-              {listeners.map((r) => <PersonRow key={r.peer.id} peer={r.peer} info={r} s={s} />)}
-            </ul>
-          </>
-        )}
-        <InviteBox s={s} />
-      </aside>
-
-      <section class="studio-work" aria-label="Session">
-        {room.mode === 'interval' ? <IntervalView s={s} /> : <LiveOverview s={s} remotes={musicians} />}
-      </section>
-
-      <section class="studio-mixer" aria-label="Personal mixer">
-        <div class="mixer-head">
-          <h2 class="panel-title">Your mix</h2>
-          <p class="mixer-note">Only you hear these settings.</p>
-        </div>
-        <div class="mixer-strips">
-          {!s.isSpectator && <SelfStrip s={s} />}
-          {musicians.map((r) => <RemoteStrip key={r.peer.id} s={s} info={r} />)}
-          {musicians.length === 0 && <div class="mixer-empty">Channels appear here as musicians join. Share the invite link to bring your band in.</div>}
-          <MasterStrip s={s} />
-        </div>
-      </section>
+      {(mixerOpen.value || perf.value) && (
+        <section class="studio-mixer" aria-labelledby="mixer-title">
+          <div class="mixer-head">
+            <h2 id="mixer-title" class="panel-title">Your mix</h2>
+            <p class="mixer-note">Only you hear these settings.</p>
+            <span class="spacer" />
+            <Button size="sm" variant="ghost" icon={perf.value ? 'close' : 'sliders'} aria-pressed={perf.value} onClick={() => (perf.value = !perf.value)}>{perf.value ? 'Exit big mixer' : 'Big mixer'}</Button>
+            {!perf.value && <IconButton size="sm" icon="close" label="Hide mixer (X)" onClick={() => (mixerOpen.value = false)} />}
+          </div>
+          <div class="mixer-strips">
+            {!s.isSpectator && <SelfStrip s={s} />}
+            {musicians.map((r) => <RemoteStrip key={r.peer.id} s={s} info={r} />)}
+            {musicians.length === 0 && <div class="mixer-empty">Channels appear here as musicians join.</div>}
+            <MasterStrip s={s} />
+          </div>
+        </section>
+      )}
 
       {chatOpen.value && <Chat s={s} onClose={() => (chatOpen.value = false)} />}
+      <InviteDialog s={s} open={showInvite.value} onClose={() => (showInvite.value = false)} />
+      <ConnectionDetails s={s} open={showDetails.value} onClose={() => (showDetails.value = false)} />
       <ShortcutsDialog open={showKeys.value} onClose={() => (showKeys.value = false)} />
+      <Announcer />
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-function TransportBar(p: { s: JamSession; muted: boolean; onMute: () => void; perf: boolean; onPerf: () => void; chatOpen: boolean; onChat: () => void; onKeys: () => void }) {
+/** A toolbar button with an icon and a visible text label (label hides on narrow screens only
+ *  where the bottom dock shows it under the icon instead). */
+function Tool(p: { icon: IconName; text: string; label: string; pressed?: boolean; tone?: 'danger' | 'warn'; disabled?: boolean; onClick: () => void; badge?: number; class?: string }) {
+  return (
+    <button type="button" class={'tool' + (p.pressed ? ' is-on' : '') + (p.tone ? ' tone-' + p.tone : '') + (p.class ? ' ' + p.class : '')}
+      aria-pressed={p.pressed} aria-label={p.label} title={p.label} disabled={p.disabled} onClick={p.onClick}>
+      <Icon name={p.icon} size={18} />
+      <span class="tool-text" aria-hidden="true">{p.text}</span>
+      {!!p.badge && <span class="tool-badge" aria-hidden="true">{p.badge > 9 ? '9+' : p.badge}</span>}
+    </button>
+  );
+}
+
+function TransportBar(p: {
+  s: JamSession; muted: boolean; onMute: () => void; onRec: () => void; chatOpen: boolean; onChat: () => void;
+  mixerOpen: boolean; onMixer: () => void; onInvite: () => void; onDetails: () => void; onKeys: () => void;
+}) {
   const { s } = p;
   const room = s.room.value!;
   const mod = s.isMod;
@@ -242,174 +264,61 @@ function TransportBar(p: { s: JamSession; muted: boolean; onMute: () => void; pe
   const beat = s.beat.value;
   const beatInBar = beat >= 0 ? beat % room.timeSig[0] : -1;
   const recLocal = s.recordingLocal.value;
+  const unread = s.unread.value;
   return (
-    <div class="transport" role="toolbar" aria-label="Session controls">
-      <a href="/home" class="transport-home" aria-label="Leave to dashboard" onClick={() => s.leave()}><Wordmark href="/home" /></a>
-      <div class="transport-room">
-        <span class="transport-name">{s.summary.value?.name}</span>
-        <Badge tone={room.mode === 'live' ? 'accent' : 'neutral'}>{MODE_INFO[room.mode].short}</Badge>
-        {room.locked && <Badge icon="lock">Locked</Badge>}
-      </div>
-
-      <div class="transport-group" aria-label="Tempo">
-        <label class="tempo">
-          <span class="sr-only">Tempo in BPM</span>
-          <input class="tempo-input mono" inputMode="numeric" value={bpm.value} disabled={!mod}
-            onInput={(e) => (bpm.value = (e.target as HTMLInputElement).value)} onBlur={commitBpm} onKeyDown={(e) => e.key === 'Enter' && commitBpm()} />
-          <span class="tempo-unit">BPM</span>
-        </label>
-        <select class="sig-select mono" aria-label="Time signature" disabled={!mod} value={room.timeSig.join('/')}
-          onChange={(e) => { const [a, b] = (e.target as HTMLSelectElement).value.split('/').map(Number); s.updateRoom({ timeSig: [a, b] }); }}>
-          {['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '12/8'].map((t) => <option value={t}>{t}</option>)}
-        </select>
-        <div class="beats" aria-hidden="true">
-          {Array.from({ length: room.timeSig[0] }, (_, i) => <span class={'beat' + (i === beatInBar && room.metronome.running ? ' on' : '') + (i === 0 ? ' one' : '')} />)}
+    <header class="transport">
+      <div class="transport-row">
+        <a href="/home" class="transport-home" onClick={() => s.leave()} aria-label="Leave and go to your dashboard"><Wordmark href="/home" /></a>
+        <div class="transport-room">
+          <span class="transport-name">{s.summary.value?.name}</span>
+          <Badge tone={room.mode === 'live' ? 'accent' : 'neutral'}>{MODE_INFO[room.mode].short}</Badge>
+          {room.locked && <Badge icon="lock">Locked</Badge>}
         </div>
-        <IconButton icon="metronome" label={room.metronome.running ? 'Stop shared metronome (K)' : 'Start shared metronome (K)'} pressed={room.metronome.running} disabled={!mod} onClick={() => s.toggleMetronome()} />
+
+        <div class="transport-group transport-tempo" role="group" aria-label="Tempo">
+          <label class="tempo">
+            <span class="sr-only">Tempo in beats per minute{mod ? '' : ' (set by the host)'}</span>
+            <input class="tempo-input mono" inputMode="numeric" value={bpm.value} readOnly={!mod} aria-readonly={!mod}
+              onInput={(e) => (bpm.value = (e.target as HTMLInputElement).value)} onBlur={commitBpm} onKeyDown={(e) => e.key === 'Enter' && commitBpm()} />
+            <span class="tempo-unit" aria-hidden="true">BPM</span>
+          </label>
+          <select class="sig-select mono" aria-label="Time signature" disabled={!mod} value={room.timeSig.join('/')}
+            onChange={(e) => { const [a, b] = (e.target as HTMLSelectElement).value.split('/').map(Number); s.updateRoom({ timeSig: [a, b] }); }}>
+            {['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '12/8'].map((t) => <option value={t}>{t}</option>)}
+          </select>
+          <div class="beats" aria-hidden="true">
+            {Array.from({ length: room.timeSig[0] }, (_, i) => <span class={'beat' + (i === beatInBar && room.metronome.running ? ' on' : '') + (i === 0 ? ' one' : '')} />)}
+          </div>
+        </div>
+
+        <div class="transport-end">
+          <button type="button" class="conn-btn" onClick={p.onDetails} aria-label="Connection details">
+            <ConnectionPill s={s} />
+          </button>
+          <IconButton icon="info" label="Keyboard shortcuts (?)" onClick={p.onKeys} class="hide-sm" />
+          <Button variant="danger" size="sm" icon="logout" onClick={async () => { await s.leave(); navigate('/home'); }}>Leave</Button>
+        </div>
       </div>
 
-      <div class="transport-group">
-        {!s.isSpectator && <IconButton icon="mute" label={p.muted ? 'Unmute your instrument (M)' : 'Mute your instrument (M)'} pressed={p.muted} tone="danger" onClick={p.onMute} />}
-        <IconButton icon="record" label={recLocal ? 'Stop recording (R)' : 'Record stems on this device (R)'} pressed={recLocal} tone="danger" onClick={() => (recLocal ? s.stopRecording() : s.startRecording())} />
-        {recLocal && <IconButton icon="marker" label="Add marker (B)" onClick={() => { s.addMarker('Marker'); toast('Marker added'); }} />}
-        {mod && <IconButton icon={room.locked ? 'lock' : 'unlock'} label={room.locked ? 'Unlock room' : 'Lock room to new musicians'} pressed={room.locked} onClick={() => s.updateRoom({ locked: !room.locked })} />}
+      <div class="dock" role="toolbar" aria-label="Session controls">
+        {!s.isSpectator && <Tool icon="mute" text={p.muted ? 'Muted' : 'Mute'} label="Mute your instrument (M)" pressed={p.muted} tone="danger" onClick={p.onMute} />}
+        {mod && <Tool icon="metronome" text="Click" label={(room.metronome.running ? 'Stop' : 'Start') + ' shared metronome (K)'} pressed={room.metronome.running} onClick={() => s.toggleMetronome()} />}
+        <Tool icon="record" text={recLocal ? 'Stop' : 'Record'} label={recLocal ? 'Stop recording (R)' : 'Record stems on this device (R)'} pressed={recLocal} tone="danger" onClick={p.onRec} />
+        {recLocal && <Tool icon="marker" text="Marker" label="Add marker (B)" onClick={() => { s.addMarker('Marker'); toast('Marker added'); }} />}
+        <Tool icon="user-plus" text="Invite" label="Invite people (I)" onClick={p.onInvite} />
+        <Tool icon="sliders" text="Mixer" label="Show mixer (X)" pressed={p.mixerOpen} onClick={p.onMixer} />
+        <Tool icon="chat" text="Chat" label={`Show chat (C)${unread ? `, ${unread} unread` : ''}`} pressed={p.chatOpen} onClick={p.onChat} badge={p.chatOpen ? 0 : unread} />
+        {mod && <Tool icon={room.locked ? 'lock' : 'unlock'} text={room.locked ? 'Locked' : 'Lock'} label="Lock room to new musicians" pressed={room.locked} onClick={() => s.updateRoom({ locked: !room.locked })} class="hide-sm" />}
       </div>
-
-      <div class="transport-group transport-end">
-        <ConnectionPill s={s} />
-        <IconButton icon="sliders" label={p.perf ? 'Exit performance mode (P)' : 'Performance mode (P)'} pressed={p.perf} onClick={p.onPerf} />
-        <IconButton icon="chat" label={p.chatOpen ? 'Hide chat (C)' : 'Show chat (C)'} pressed={p.chatOpen} onClick={p.onChat} />
-        <IconButton icon="info" label="Keyboard shortcuts (?)" onClick={p.onKeys} />
-        <Button variant="danger" size="sm" icon="logout" onClick={async () => { await s.leave(); navigate('/home'); }}>Leave</Button>
-      </div>
-    </div>
+    </header>
   );
 }
 
 function ConnectionPill({ s }: { s: JamSession }) {
   const lats = [...s.remotes.value.values()].map((r) => r.estLatencyMs).filter((x): x is number => x !== null);
   const worst = lats.length ? Math.max(...lats) : null;
-  return <LatencyBadge ms={worst} compact label="Worst path" />;
+  return <LatencyBadge ms={worst} label="Connection, slowest musician" />;
 }
-
-// ---------------------------------------------------------------------------
-function PersonRow({ peer, info, you, s }: { peer: Peer; info?: RemoteInfo; you?: boolean; s?: JamSession }) {
-  const menu = useSignal(false);
-  const canMod = s?.isMod && !you;
-  const st = info?.stats;
-  return (
-    <li class="person">
-      <Avatar name={peer.name} color={peer.color} size="sm" />
-      <div class="person-main">
-        <span class="person-name">{peer.name}{you && <span class="you"> (you)</span>}</span>
-        <span class="person-meta">
-          {peer.instrument && <><Icon name={instrumentIcon(peer.instrument)} size={14} /> {label(peer.instrument)}</>}
-          {peer.role === 'host' && <Badge tone="accent">Host</Badge>}
-          {peer.role === 'mod' && <Badge>Mod</Badge>}
-          {peer.muted && <Badge tone="warn">Muted</Badge>}
-          {peer.ready && <Badge tone="ok" dot>Ready</Badge>}
-        </span>
-        {info && (
-          <span class="person-net mono">
-            {info.link === 'connected' ? <>
-              {st?.relayed ? 'relayed' : 'direct'} · {st?.recvTransport === 'codec' ? 'low-latency' : 'WebRTC'}
-              {st?.rttMs != null && <> · RTT {Math.round(st.rttMs)} ms</>}
-            </> : info.link === 'failed' ? 'connection failed' : info.link === 'reconnecting' ? 'reconnecting…' : 'connecting…'}
-          </span>
-        )}
-      </div>
-      {info && <LatencyBadge ms={info.estLatencyMs} compact />}
-      {canMod && (
-        <div class="person-menu">
-          <IconButton size="sm" icon="menu" label={`Moderate ${peer.name}`} pressed={menu.value} onClick={() => (menu.value = !menu.value)} />
-          {menu.value && (
-            <div class="menu-pop" role="menu" onClick={() => (menu.value = false)}>
-              {peer.role === 'spectator'
-                ? <button role="menuitem" onClick={() => s!.moderate('promote', peer.id)}>Invite to play</button>
-                : <button role="menuitem" onClick={() => s!.moderate('spectate', peer.id)}>Move to listeners</button>}
-              {s!.self.value?.role === 'host' && peer.role === 'musician' && <button role="menuitem" onClick={() => s!.moderate('promote', peer.id)}>Make moderator</button>}
-              {s!.self.value?.role === 'host' && peer.role === 'mod' && <button role="menuitem" onClick={() => s!.moderate('demote', peer.id)}>Remove moderator</button>}
-              <button role="menuitem" class="danger" onClick={() => s!.moderate('kick', peer.id)}>Remove from room</button>
-            </div>
-          )}
-        </div>
-      )}
-    </li>
-  );
-}
-
-function InviteBox({ s }: { s: JamSession }) {
-  const code = useSignal<string | null>(query.value.get('invite'));
-  useEffect(() => {
-    if (!code.value && s.isMod) {
-      fetch(`/api/rooms/${encodeURIComponent(s.summary.value!.id)}/invite`, { credentials: 'same-origin' })
-        .then((r) => (r.ok ? r.json() : null)).then((d) => { if (d?.inviteCode) code.value = d.inviteCode; }).catch(() => {});
-    }
-  }, []);
-  if (!code.value) return null;
-  const url = `${location.origin}/i/${code.value}`;
-  const listenUrl = url + '?listen=1';
-  return (
-    <div class="invite-box">
-      <span class="panel-title">Invite link</span>
-      <div class="invite-row">
-        <input class="mono" readOnly value={url} aria-label="Invite link" onFocus={(e) => (e.target as HTMLInputElement).select()} />
-        <IconButton icon="copy" label="Copy invite link" onClick={() => navigator.clipboard.writeText(url).then(() => toast.success('Invite link copied'))} />
-        {'share' in navigator && <IconButton icon="external" label="Share invite link" onClick={() => navigator.share({ title: s.summary.value?.name ?? 'Jam', text: 'Join my jam on Jamonline', url }).catch(() => {})} />}
-      </div>
-      <p class="invite-hint">Anyone with this link can join in one click, no account needed.</p>
-      <span class="panel-title">Listen-only link</span>
-      <div class="invite-row">
-        <input class="mono" readOnly value={listenUrl} aria-label="Listen-only link" onFocus={(e) => (e.target as HTMLInputElement).select()} />
-        <IconButton icon="copy" label="Copy listen-only link" onClick={() => navigator.clipboard.writeText(listenUrl).then(() => toast.success('Listen-only link copied'))} />
-      </div>
-      <p class="invite-hint">For an audience: they hear the jam without a microphone.</p>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-function LiveOverview({ s, remotes }: { s: JamSession; remotes: RemoteInfo[] }) {
-  const room = s.room.value!;
-  const info = s.engine?.info();
-  const localMs = info ? (info.baseLatencyMs ?? 0) + (info.outputLatencyMs ?? 0) : null;
-  return (
-    <div class="overview">
-      <div class="overview-head">
-        <h2 class="panel-title">Signal path</h2>
-        <p class="muted">Estimated delay from each musician to your ears: network one-way + receive buffer + your output device. Their own capture delay is not visible to the browser, so real latency is a few ms higher. RTT is the network round trip, not audio latency.</p>
-      </div>
-      {remotes.length === 0 ? (
-        <div class="overview-empty">
-          <Icon name="users" size={28} />
-          <p><strong>Waiting for musicians.</strong> Your input, monitoring and metronome already work, so check your level while you wait.</p>
-        </div>
-      ) : (
-        <table class="path-table">
-          <thead><tr><th scope="col">Musician</th><th scope="col">Est. latency</th><th scope="col">Network RTT</th><th scope="col">Jitter</th><th scope="col">Loss</th><th scope="col">Buffer</th><th scope="col">Route</th></tr></thead>
-          <tbody>
-            {remotes.map((r) => (
-              <tr key={r.peer.id}>
-                <th scope="row"><span class="dot" style={{ background: r.peer.color }} /> {r.peer.name}</th>
-                <td><LatencyBadge ms={r.estLatencyMs} compact /></td>
-                <td class="mono">{fmt(r.stats.rttMs)}</td>
-                <td class="mono">{fmt(r.stats.jitterMs)}</td>
-                <td class="mono">{r.stats.lossPct == null ? '–' : r.stats.lossPct.toFixed(1) + ' %'}</td>
-                <td class="mono">{fmt(r.stats.jitterBufferMs)}</td>
-                <td>{r.link !== 'connected' ? r.link : `${r.stats.relayed ? 'Relayed (TURN)' : 'Direct'} · ${r.stats.recvTransport === 'codec' ? 'low-latency' : 'WebRTC'}`}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <p class="overview-foot mono">Your device: {info ? `${info.sampleRate / 1000} kHz · ${info.renderQuantumSize}-frame blocks · output path ≈ ${localMs?.toFixed(1)} ms` : '–'}{room.mode === 'studio' ? ' · Studio mode adds a small safety buffer' : ''}</p>
-      {remotes.some((r) => (r.estLatencyMs ?? 0) > 50) && (
-        <Alert tone="warn" title="High latency on at least one path">Tight rhythmic playing is hard above about 50 ms. Try wired Ethernet, close other uploads, or switch this room to Interval mode for distant musicians.</Alert>
-      )}
-    </div>
-  );
-}
-const fmt = (v: number | null) => (v == null ? '–' : Math.round(v) + ' ms');
 
 function IntervalView({ s }: { s: JamSession }) {
   const room = s.room.value!;
@@ -451,12 +360,6 @@ function IntervalView({ s }: { s: JamSession }) {
 }
 
 // ---------------------------------------------------------------------------
-function useMeter(key: string, view: () => Float32Array | null) {
-  const m = useMemo(() => watchMeter(key, view), [key]);
-  useEffect(() => m.dispose, [m]);
-  return m;
-}
-
 function StripShell(p: { name: string; color?: string; sub?: preact.ComponentChildren; children: preact.ComponentChildren; clip: boolean; class?: string }) {
   return (
     <div class={'strip' + (p.class ? ' ' + p.class : '')} style={p.color ? { '--strip-color': p.color } : undefined}>
@@ -535,15 +438,18 @@ function Chat({ s, onClose }: { s: JamSession; onClose: () => void }) {
   const lines = s.chat.value;
   useEffect(() => { list.current?.lastElementChild?.scrollIntoView({ block: 'end' }); }, [lines.length]);
   const send = () => { s.sendChat(text.value); text.value = ''; };
+  const input = useRef<HTMLInputElement>(null);
+  // As an overlay (narrow screens) the chat takes focus and Escape closes it.
+  useEffect(() => { if (window.innerWidth < 1100) input.current?.focus(); }, []);
   return (
-    <aside class="studio-chat" aria-label="Chat">
+    <aside class="studio-chat" aria-label="Chat" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
       <div class="chat-head"><h2 class="panel-title">Chat</h2><IconButton size="sm" icon="close" label="Hide chat" onClick={onClose} /></div>
       <ol class="chat-list" ref={list} aria-live="polite">
         {lines.length === 0 && <li class="chat-empty">No messages yet.</li>}
         {lines.map((l) => <li key={l.id} class="chat-line"><span class="chat-name">{l.name}</span> <span class="chat-text">{l.text}</span></li>)}
       </ol>
       <form class="chat-form" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input aria-label="Message" maxLength={500} placeholder="Message the room" value={text.value} onInput={(e) => (text.value = (e.target as HTMLInputElement).value)} />
+        <input ref={input} aria-label="Message" maxLength={500} placeholder="Message the room" value={text.value} onInput={(e) => (text.value = (e.target as HTMLInputElement).value)} />
         <IconButton icon="arrow-right" label="Send message" type="submit" />
       </form>
     </aside>
@@ -551,7 +457,7 @@ function Chat({ s, onClose }: { s: JamSession; onClose: () => void }) {
 }
 
 function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const keys: [string, string][] = [['M', 'Mute or unmute your instrument'], ['K', 'Start or stop shared metronome (host)'], ['R', 'Start or stop recording'], ['B', 'Add marker while recording'], ['P', 'Performance mode'], ['C', 'Show or hide chat'], ['?', 'This list']];
+  const keys: [string, string][] = [['M', 'Mute or unmute your instrument'], ['K', 'Start or stop shared metronome (host)'], ['R', 'Start or stop recording'], ['B', 'Add marker while recording'], ['I', 'Invite people'], ['X', 'Show or hide the mixer'], ['P', 'Big mixer'], ['C', 'Show or hide chat'], ['?', 'This list']];
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="sm">
       <dl class="keys">{keys.map(([k, d]) => <div><dt><kbd>{k}</kbd></dt><dd>{d}</dd></div>)}</dl>

@@ -42,7 +42,7 @@
   --danger: #ec5d5d;
   --danger-text: #ff8b85;
   --danger-tint: rgb(236 93 93 / 0.13);
-  --danger-solid: #d94545;  /* danger button fill, white text 4.6:1 */
+  --danger-solid: #c73b3b;  /* danger button fill, white text 5.1:1 */
 
   /* Signal levels (meters): green < -18 dBFS, amber -18..-6, red > -6 */
   --level-ok: #46c287;
