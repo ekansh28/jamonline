@@ -248,3 +248,15 @@
   .grade-list li { display: flex; gap: var(--s-3); align-items: center; font-size: var(--fs-sm); }
   @media (max-width: 760px) { .diag-grid { grid-template-columns: 1fr; } .wizard-panel { padding: var(--s-4); } }
 }
+
+/* Tuner */
+.tuner { display: grid; justify-items: center; gap: 12px; padding: 8px 0 4px; }
+.tuner-note { font-size: 64px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; min-height: 64px; }
+.tuner-note sub { font-size: 24px; font-weight: 500; margin-left: 2px; }
+.tuner-scale { position: relative; width: 100%; max-width: 320px; height: 28px; border-radius: 14px; background: var(--surface-2); }
+.tuner-center { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 2px; margin-left: -1px; background: var(--text-2, currentColor); opacity: 0.5; }
+.tuner-needle { position: absolute; top: 2px; width: 8px; height: 24px; margin-left: -4px; border-radius: 4px; background: var(--accent); transition: left 80ms linear; }
+.tuner.in-tune .tuner-needle { background: var(--ok); }
+.tuner.in-tune .tuner-note { color: var(--ok-text); }
+.tuner-read { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .tuner-needle { transition: none; } }

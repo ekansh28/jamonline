@@ -64,7 +64,7 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 | ID | Task | Owner | Depends on | Status | Evidence / blocker |
 |---|---|---|---|---|---|
 | T4.1 | Effects as lazy-loaded worklets, fully bypassed when off: EQ, compressor, gate, limiter, reverb, delay | Audio | T2.3 | ⬜ | Benchmark JS vs WASM before choosing |
-| T4.2 | Guitar tuner (autocorrelation/YIN in worklet) | Audio | T1.2 | ⬜ | |
+| T4.2 | Guitar tuner (autocorrelation/YIN in worklet) | Audio | T1.2 | ✅ | YIN on a decimated copy + full-rate refine, main thread only while open (<5 ms); `e2e/tuner.e2e.mjs` 5/5 |
 | T4.3 | Looper (sample-accurate, tempo-synced) | Audio | T2.4 | ⬜ | |
 | T4.4 | Backing tracks (shared file, synced start on shared clock) | Audio, BE | T2.4 | ⬜ | |
 | T4.5 | MIDI input (Web MIDI; Chrome/Edge/Firefox only) | Audio | – | ⬜ | Safari lacks Web MIDI |

@@ -14,6 +14,7 @@ import { PeerLink, type LinkState } from '../net/peer.ts';
 import { TrackSender } from '../net/transport-track.ts';
 import { CodecSender, codecSupport, DEFAULT_CODEC, type CodecConfig, type SenderLike } from '../net/transport-codec.ts';
 import { CodecWorkerHost } from '../net/codec-host.ts';
+import { detectPitchFast, type Pitch } from '../audio/pitch.ts';
 import type { PacketSource } from '../net/peer.ts';
 import { PacketFanout } from '../net/feed.ts';
 import { emptyStats, type LinkStats } from '../net/stats.ts';
@@ -171,6 +172,20 @@ export class JamSession {
       if (e instanceof HttpError) this.error.value = joinErrorText(e);
       await this.teardownAudio();
     }
+  }
+
+  /** Tuner tap on your own input (before mute, so you can tune silently). Null without an input. */
+  startTuner(): { read(): Pitch | null; stop(): void } | null {
+    const engine = this.engine, input = this.input;
+    if (!engine || !input) return null;
+    const ctx = engine.ctx;
+    const an = new AnalyserNode(ctx, { fftSize: ctx.sampleRate > 50_000 ? 8192 : 4096, smoothingTimeConstant: 0 });
+    input.node.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    return {
+      read: () => { an.getFloatTimeDomainData(buf); return detectPitchFast(buf, ctx.sampleRate); },
+      stop: () => { try { input.node.disconnect(an); } catch { /* input already closed */ } },
+    };
   }
 
   async openInput() {

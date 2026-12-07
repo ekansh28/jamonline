@@ -19,6 +19,7 @@ import { Dialog } from '../ui/dialog.tsx';
 import { Wordmark } from '../ui/shell.tsx';
 import { MODE_INFO, label, errorMessage } from '../ui/format.ts';
 import { JamSession, type RemoteInfo } from './session.ts';
+import { TunerDialog } from './tuner.tsx';
 import { Stage, InviteDialog, ConnectionDetails, useAnnouncements, useMeter } from './stage.tsx';
 import { loadPrefs, savePrefs } from './prefs.ts';
 import { intervalMs, intervalProgress } from './interval.ts';
@@ -146,6 +147,7 @@ function LiveStudio({ s }: { s: JamSession }) {
   const muted = useSignal(false);
   const showKeys = useSignal(false);
   const showInvite = useSignal(false);
+  const showTuner = useSignal(false);
   const showDetails = useSignal(false);
   const room = s.room.value!;
   const remotes = [...s.remotes.value.values()];
@@ -171,6 +173,7 @@ function LiveStudio({ s }: { s: JamSession }) {
       else if (k === 'c') chatOpen.value = !chatOpen.value;
       else if (k === 'x') mixerOpen.value = !mixerOpen.value;
       else if (k === 'i') showInvite.value = true;
+      else if (k === 't' && !s.isSpectator) showTuner.value = true;
       else if (k === 'p') perf.value = !perf.value;
       else if (k === 'k' && s.isMod) s.toggleMetronome();
       else if (k === 'r') toggleRec();
@@ -196,7 +199,7 @@ function LiveStudio({ s }: { s: JamSession }) {
       <TransportBar s={s} muted={muted.value} onMute={toggleMute} onRec={toggleRec}
         chatOpen={chatOpen.value} onChat={() => (chatOpen.value = !chatOpen.value)}
         mixerOpen={mixerOpen.value} onMixer={() => (mixerOpen.value = !mixerOpen.value)}
-        onInvite={() => (showInvite.value = true)} onDetails={() => (showDetails.value = true)} onKeys={() => (showKeys.value = true)} />
+        onInvite={() => (showInvite.value = true)} onDetails={() => (showDetails.value = true)} onKeys={() => (showKeys.value = true)} onTuner={() => (showTuner.value = true)} />
 
       <main id="main" class="studio-work" tabIndex={-1} aria-labelledby="studio-title">
         <h1 id="studio-title" class="sr-only">{s.summary.value?.name ?? 'Studio'}, {MODE_INFO[room.mode].label}</h1>
@@ -229,6 +232,7 @@ function LiveStudio({ s }: { s: JamSession }) {
       <InviteDialog s={s} open={showInvite.value} onClose={() => (showInvite.value = false)} />
       <ConnectionDetails s={s} open={showDetails.value} onClose={() => (showDetails.value = false)} />
       <ShortcutsDialog open={showKeys.value} onClose={() => (showKeys.value = false)} />
+      <TunerDialog s={s} open={showTuner.value} onClose={() => (showTuner.value = false)} />
       <Announcer />
     </div>
   );
@@ -250,7 +254,7 @@ function Tool(p: { icon: IconName; text: string; label: string; pressed?: boolea
 
 function TransportBar(p: {
   s: JamSession; muted: boolean; onMute: () => void; onRec: () => void; chatOpen: boolean; onChat: () => void;
-  mixerOpen: boolean; onMixer: () => void; onInvite: () => void; onDetails: () => void; onKeys: () => void;
+  mixerOpen: boolean; onMixer: () => void; onInvite: () => void; onDetails: () => void; onKeys: () => void; onTuner: () => void;
 }) {
   const { s } = p;
   const room = s.room.value!;
@@ -305,6 +309,7 @@ function TransportBar(p: {
         {mod && <Tool icon="metronome" text="Click" label={(room.metronome.running ? 'Stop' : 'Start') + ' shared metronome (K)'} pressed={room.metronome.running} onClick={() => s.toggleMetronome()} />}
         <Tool icon="record" text={recLocal ? 'Stop' : 'Record'} label={recLocal ? 'Stop recording (R)' : 'Record stems on this device (R)'} pressed={recLocal} tone="danger" onClick={p.onRec} />
         {recLocal && <Tool icon="marker" text="Marker" label="Add marker (B)" onClick={() => { s.addMarker('Marker'); toast('Marker added'); }} />}
+        {!s.isSpectator && <Tool icon="guitar" text="Tune" label="Tuner (T)" onClick={p.onTuner} />}
         <Tool icon="user-plus" text="Invite" label="Invite people (I)" onClick={p.onInvite} />
         <Tool icon="sliders" text="Mixer" label="Show mixer (X)" pressed={p.mixerOpen} onClick={p.onMixer} />
         <Tool icon="chat" text="Chat" label={`Show chat (C)${unread ? `, ${unread} unread` : ''}`} pressed={p.chatOpen} onClick={p.onChat} badge={p.chatOpen ? 0 : unread} />
@@ -457,7 +462,7 @@ function Chat({ s, onClose }: { s: JamSession; onClose: () => void }) {
 }
 
 function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const keys: [string, string][] = [['M', 'Mute or unmute your instrument'], ['K', 'Start or stop shared metronome (host)'], ['R', 'Start or stop recording'], ['B', 'Add marker while recording'], ['I', 'Invite people'], ['X', 'Show or hide the mixer'], ['P', 'Big mixer'], ['C', 'Show or hide chat'], ['?', 'This list']];
+  const keys: [string, string][] = [['M', 'Mute or unmute your instrument'], ['K', 'Start or stop shared metronome (host)'], ['R', 'Start or stop recording'], ['B', 'Add marker while recording'], ['T', 'Tuner'], ['I', 'Invite people'], ['X', 'Show or hide the mixer'], ['P', 'Big mixer'], ['C', 'Show or hide chat'], ['?', 'This list']];
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="sm">
       <dl class="keys">{keys.map(([k, d]) => <div><dt><kbd>{k}</kbd></dt><dd>{d}</dd></div>)}</dl>
