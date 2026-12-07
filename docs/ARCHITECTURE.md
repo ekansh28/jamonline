@@ -61,7 +61,11 @@ enters component state. The loop stops when the tab is hidden.
 Client → server: `signal` (SDP/ICE to one peer, `from` is stamped by the server), `chat`, `state`
 (ready/muted/instrument), `room` (BPM, time signature, lock, interval bars; host/mod only), `metro`
 (start/stop; server sets `startAt` = now + 1.5 s), `rec` (recording notice), `mod`
-(kick/promote/demote/spectate), `clock` (ping), `stats` (per-link RTT/jitter/loss for future matchmaking).
+(kick/promote/demote/spectate), `clock` (ping). `stats` is still accepted but clients no longer send it: per-link
+numbers stay in the browser, because uploading them was the largest per-person cost of the room object.
+The WebSocket URL carries `caps=d|e` (can decode / encode the broadcast stream) for the listener tree.
+A plain-text `ping` every 30 s keeps proxies from closing the socket and is answered by the runtime
+(`setWebSocketAutoResponse`) without waking the room.
 Server → client: `welcome`, `peer-join`, `peer-leave`, `peer-update`, `signal`, `chat`, `room`, `clock`,
 `kicked`, `error`. Close codes 4000 replaced, 4001 kicked, 4002 account deleted, 4003 refused are
 terminal (no reconnect).
@@ -87,7 +91,10 @@ recorder:         jam-rec per lane (you, each remote strip input, master), all s
 
 ## 6. Timing
 
-- **Clock sync.** NTP-style pings (8 fast, then every 10 s). Each sample gives
+- **Clock sync.** NTP-style pings: 8 fast at connect, then every 30 s while shared timing is in use
+  (metronome running or Interval mode), every 5 min otherwise, and never again for listeners in a
+  room with no timing. Moving to the 30 s cadence starts with a short burst. Samples older than 15 min
+  are dropped so a slow cadence still tracks drift. Each sample gives
   `offset = s − (c0 + c1)/2`; the lowest-RTT sample of the last 16 wins (error ≤ RTT/2) and the
   estimate is smoothed to avoid jumps.
 - **Metronome.** Host sets `startAt` (server ms of bar 1, beat 1). Each client maps it to a context frame
@@ -114,6 +121,30 @@ recorder:         jam-rec per lane (you, each remote strip input, master), all s
 | Kicked / replaced | Terminal close code, clear message, no retry. |
 
 ## 8. Scaling
+
+**Listener broadcast tree (rooms up to 60).** Musicians stay a full mesh (≤ 6). Listeners are not
+connected to every musician. The Room object plans a tree (`apps/worker/src/feed.ts`, pure and
+unit-tested): the oldest listener whose browser can encode Opus is the **mix node**. It receives every
+musician directly, sums their channels at unity gain (after Interval alignment, before its personal
+faders) and encodes **one** stream (WebCodecs Opus, 20 ms frames, 96 kb/s). Every other listener gets
+that stream from a parent listener over the existing `audio` data channel and forwards the packets
+unchanged to at most `LIMITS.feedFanout` = 3 children. Parent pointers travel in `Peer.up` (null =
+straight from the musicians), so every client derives its own links; existing parents are kept when
+still valid, so a leave only re-homes the leaver's children, and a leaving mix node is replaced by the
+next capable listener without rebuilding its children's connections (`PeerLink.setCodecSender`).
+Listeners never send audio (`noTrack`). Listeners without a WebCodecs decoder fall back to direct
+links from the musicians.
+
+| | Before | With the tree |
+|---|---|---|
+| Musician upload with L listeners | (M−1) + L streams | (M−1) + 1 streams |
+| Listener upload | 0 | ≤ 3 × ~0.11 Mb/s |
+| 60 people (6 + 54) | not allowed (max 16) | depth ≤ 4 (1 + 3 + 9 + 27 + 81) |
+| Extra delay for listeners | 0 | per hop: network + ~40 ms buffer; fine for an audience |
+| Server work | signaling | signaling + an O(listeners) re-plan on join/leave |
+
+Verified by `e2e/tree.e2e.mjs` (host + 6 listeners, all hear the band, host has one listener link,
+the mix node leaving heals the tree) and `e2e/group.e2e.mjs`.
 
 **Mesh math.** With N musicians and per-stream rate *b*, each musician sends and receives (N−1)·*b*.
 Estimated wire rates (computed from packet sizes, not measured): B at 5 ms frames ≈ 160 kb/s Opus +
@@ -153,7 +184,8 @@ The web app detects it on `ws://127.0.0.1:<port>` and hands it the room ticket.
 - 20 % of streams relayed through TURN. Basis: callstats.io saw 22 % of conferences needing TURN
   (2015–16, [webrtcHacks](https://webrtchacks.com/usage-stats/)); treat as a planning assumption.
 - The stated concurrency is sustained 6 h/day → 180 h/month (648,000 s).
-- Signaling: ~0.7 incoming WS messages/s per musician (clock ping every 10 s + `stats` ~0.2/s per peer).
+- Signaling (before 2026-12-07): ~0.7 incoming WS messages/s per musician (clock ping every 10 s + `stats` ~0.2/s per peer).
+  Now: clock every 30 s only while timing is shared, otherwise every 5 min, no `stats`: ~0.01–0.03 msg/s.
 - Prices: Workers $5/mo base, 10 M requests + 30 M CPU-ms included; DO $0.15/M requests (incoming WS
   messages billed 20:1), $12.50/M GB-s duration over 400k GB-s, billed only while not hibernating;
   SQLite-in-DO storage 50 M rows written included ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)).
@@ -178,7 +210,7 @@ DO requests = 0.7 × 648,000 × M / 20 = 22,680·M. DO GB-s (128 MB objects, M/4
 | **Total, all Cloudflare** | **≈ $5** | **≈ $54** | **≈ $989** | **≈ $10,360** |
 
 Two levers change the large rows:
-1. **Let Durable Objects hibernate.** Send `stats` only on change and drop periodic WS traffic after
+1. **Let Durable Objects hibernate** (done 2026-12-07). Send `stats` only on change and drop periodic WS traffic after
    clock convergence; DO duration then approaches zero (it is billed only while awake).
 2. **Self-host TURN at scale.** Relay throughput = 0.6·M × 0.322 Mb/s: 193 Mb/s at M = 1,000, 1.93 Gb/s
    at M = 10,000. Assuming ~1 Gb/s usable per VM: M = 1,000 → one CCX13 (€43.49, 15.7 TB < 20 TB

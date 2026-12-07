@@ -49,10 +49,11 @@
     // existing hashes are upgraded automatically at each user's next login.
     "PBKDF2_ITERATIONS": "10000",
     // Capacity guard (docs/DEPLOY.md): new joins get a clear "full, try later" message instead of failing
-    // when these are reached. 200 joins/day is sized for the Free plan's 100,000 Durable Object requests/day.
+    // when these are reached. 1500 joins/day is sized for the Free plan's 100,000 Durable Object requests/day
+    // (about 20-30 room-object requests per person per 2-hour jam, plus page loads; see docs/DEPLOY.md).
     // Set to "0" to turn a limit off (e.g. on the Paid plan).
     "MAX_LIVE_PEOPLE": "300",
-    "DAILY_JOIN_LIMIT": "200"
+    "DAILY_JOIN_LIMIT": "1500"
   },
   // Secrets (not in this file, all optional): SECRET (ticket HMAC key; if unset one is generated and
   // kept in the Store),

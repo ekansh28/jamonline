@@ -37,7 +37,7 @@ a broken session.
 | Var | Default | Meaning |
 |---|---|---|
 | `MAX_LIVE_PEOPLE` | `300` | Most people in live rooms across the service at once. |
-| `DAILY_JOIN_LIMIT` | `200` | Most room joins per UTC day. Sized for the Free plan's 100,000 Durable Object requests/day: a 2-hour, 6-person jam costs roughly 400 request units per person (estimate from the message rates in ARCHITECTURE.md, not a measurement). On the Paid plan set `0` (off) or raise it. |
+| `DAILY_JOIN_LIMIT` | `1500` | Most room joins per UTC day. Sized for the Free plan's 100,000 Durable Object requests/day: since the 2026-12-07 traffic cut a 2-hour jam costs about 20–30 request units per person in the room object (was ~400) plus Store queries from page loads; 1,500 leaves a 2× margin. Estimate from message rates, not a measurement. On the Paid plan set `0` (off) or raise it. |
 
 If Cloudflare itself refuses requests (plan limit hit, error 1027), the app shows "usage limit reached,
 try again later".
@@ -110,8 +110,10 @@ version still runs against the new schema.
 - **Durable Objects / WebSockets.** Each room is one Durable Object; all its sockets terminate there.
   With the Hibernation API an idle room is not billed for duration, even while sockets stay open.
   Incoming WebSocket messages count as requests at a 20:1 ratio; outgoing messages are free. A client
-  sends a clock sync every 10 s plus signaling bursts while peers connect, so a 6-person, 2-hour jam is
-  on the order of a few thousand billable request units. Free plan: 100 000 DO requests and
+  re-syncs its clock every 30 s only while the metronome runs (5 min otherwise), sends a keepalive the
+  runtime answers without waking the room, and signaling bursts while peers connect. Room-list updates
+  are coalesced by a 3 s alarm (`MIRROR_DELAY_MS`) and a join is one Store call, so a 6-person, 2-hour
+  jam is on the order of 150–200 billable request units. Free plan: 100 000 DO requests and
   13 000 GB-s per day; Paid: 1 M requests and 400 000 GB-s per month included
   ([pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
   The Free plan can use SQLite-backed Durable Objects, which is what `Room` is.

@@ -80,10 +80,13 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 | T5.1 | Port backend to Cloudflare Workers (DO rooms, Store DO database, static assets, TURN) | BE | T2.1 | ✅ | 36/36 worker tests under `wrangler dev`; e2e 17/17; Node server removed; docs/DEPLOY.md |
 | T5.2 | Deploy to Cloudflare | Lead | T5.1 | ⛔ | Needs the owner's Cloudflare sign-in |
 | T5.3 | Re-run e2e + perf against the deployed site | QA, Perf | T5.2 | ⬜ | |
-| T5.4 | Let Durable Objects hibernate (quieter signaling) | Perf, BE | T5.1 | ⬜ | Biggest cost lever, ARCHITECTURE §10 |
+| T5.4 | Let Durable Objects hibernate (quieter signaling) | Perf, BE | T5.1 | ✅ | No stats upload, adaptive clock, runtime keepalive, coalesced listing writes; `capacity.test.ts` |
 | T5.5 | Multi-peer profiling (2–6 peers), decode in Worker if needed | Perf | T1.4 | ⬜ | |
 | T5.6 | FEC/redundancy for transport B | Audio | T1.3 | ⬜ | |
-| T5.7 | Accessibility audit (keyboard, screen reader, contrast) | UX, QA | T2.2 | 🟡 | Primitives keyboard-accessible; no audit yet |
+| T5.7 | Accessibility audit (keyboard, screen reader, contrast) | UX, QA | T2.2 | ✅ | axe-core (WCAG 2.2 AA + best practice): 0 violations on landing, rooms, start, create, lobby, studio 1440/390, dialogs |
+| T5.12 | Listener broadcast tree (rooms up to 60) | Net, BE | T2.1 | ✅ | `feed.test.ts`, `e2e/tree.e2e.mjs`, `e2e/group.e2e.mjs` 16/16 |
+| T5.13 | Studio stage view, labelled controls, phone dock, invite/connection dialogs | FE, UX | T2.2 | ✅ | `e2e/studio.e2e.mjs` 18/18 |
+| T5.14 | Sample-rate mismatch recovery, 88.2/96 kHz, interface guide | Audio | T1.1 | ✅ | `e2e/rates.e2e.mjs` (96 kHz ↔ 44.1 kHz) |
 | T5.8 | Monitoring: structured logs, error reporting, uptime, TURN/DO usage alerts | BE | T5.2 | ⬜ | |
 | T5.9 | Security review of Worker port | Sec | T5.1 | ⬜ | SECURITY §3 |
 | T5.10 | Moderator review UI + admin role | BE, FE | T3.* | ⬜ | |
