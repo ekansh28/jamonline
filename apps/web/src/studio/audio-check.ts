@@ -1,16 +1,18 @@
 // Standalone engine + input for the setup wizard and diagnostics (no room, no network media).
 import { signal } from '@preact/signals';
-import { AudioEngine, listDevices, watchDevices, type DeviceLists, type InputChain } from '../audio/engine.ts';
+import { AudioEngine, RateMismatchError, listDevices, watchDevices, type DeviceLists, type InputChain } from '../audio/engine.ts';
 import { measureHardwareLoopback, type LatencyResult } from '../audio/latency-test.ts';
 import { codecSupport, DEFAULT_CODEC } from '../net/transport-codec.ts';
 import { api } from '../api.ts';
-import { loadPrefs, type AudioPrefs } from './prefs.ts';
+import { loadPrefs, savePrefs, type AudioPrefs } from './prefs.ts';
 
 export class AudioCheck {
   readonly devices = signal<DeviceLists | null>(null);
   readonly error = signal<string | null>(null);
   readonly ready = signal(false);
   readonly inputLabel = signal('');
+  /** Informational message, e.g. an automatic settings change. */
+  readonly notice = signal<string | null>(null);
   engine: AudioEngine | null = null;
   input: InputChain | null = null;
   private monitorOn = false;
@@ -22,7 +24,18 @@ export class AudioCheck {
     try {
       this.engine ??= await AudioEngine.create({ sampleRate: p.sampleRate || undefined, renderSizeHint: p.renderSize === 128 ? undefined : p.renderSize });
       await this.engine.resume().catch(() => {});
-      await this.openInput(p);
+      try { await this.openInput(p); }
+      catch (e) {
+        if (!(e instanceof RateMismatchError)) throw e;
+        // The interface runs at another rate and this browser can't convert: restart at the device's rate.
+        await this.close();
+        p = { ...p, sampleRate: 0 };
+        savePrefs({ sampleRate: 0 });
+        this.engine = await AudioEngine.create({ renderSizeHint: p.renderSize === 128 ? undefined : p.renderSize });
+        await this.engine.resume().catch(() => {});
+        await this.openInput(p);
+        this.notice.value = `Your interface runs at ${e.deviceRate ? e.deviceRate / 1000 + ' kHz' : 'a different rate'}, so the sample rate was set to "Device default".`;
+      }
       this.devices.value = await listDevices();
       this.unwatch ??= watchDevices((d) => { this.devices.value = d; });
       this.ready.value = true;

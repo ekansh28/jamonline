@@ -202,6 +202,19 @@ export function musicConstraints(o: InputOptions, sampleRate?: number): MediaTra
   return c;
 }
 
+/** The input device runs at a different rate than the session and this browser (Firefox) cannot
+ *  convert between them. Callers recover by restarting audio at the device's own rate. */
+export class RateMismatchError extends Error {
+  readonly deviceRate: number | null;
+  readonly sessionRate: number;
+  constructor(deviceRate: number | null, sessionRate: number) {
+    super(`This browser can't mix a ${deviceRate ?? '?'} Hz input into a ${sessionRate} Hz session. Set the sample rate to "Device default" or match your interface's rate.`);
+    this.name = 'RateMismatchError';
+    this.deviceRate = deviceRate;
+    this.sessionRate = sessionRate;
+  }
+}
+
 export class InputChain {
   readonly stream: MediaStream;
   readonly track: MediaStreamTrack;
@@ -244,7 +257,7 @@ export class InputChain {
     } catch (e) {
       stream.getTracks().forEach((t) => t.stop());
       if ((e as DOMException).name === 'NotSupportedError') {
-        throw new Error(`This browser can't mix a ${stream.getAudioTracks()[0]?.getSettings().sampleRate ?? '?'} Hz input into a ${engine.ctx.sampleRate} Hz session. Set the sample rate to "Device default" or match your interface's rate.`);
+        throw new RateMismatchError(stream.getAudioTracks()[0]?.getSettings().sampleRate ?? null, engine.ctx.sampleRate);
       }
       throw e;
     }

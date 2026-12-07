@@ -85,7 +85,12 @@ function StepInstrument({ prefs, update }: Omit<StepProps, 'check'>) {
 
 function StepInput({ prefs, update, check }: StepProps) {
   const busy = useSignal(false);
-  const start = async () => { busy.value = true; await check.start(prefs); busy.value = false; };
+  const start = async () => {
+    busy.value = true;
+    await check.start(prefs);
+    if (check.notice.value) update({ sampleRate: 0 });
+    busy.value = false;
+  };
   const reopen = async (p: Partial<AudioPrefs>) => {
     const np = { ...prefs, ...p };
     update(p);
@@ -110,8 +115,8 @@ function StepInput({ prefs, update, check }: StepProps) {
               { value: '1:mono-sum', label: 'Mono, inputs 1+2 summed' }, { value: '2:stereo', label: 'Stereo, inputs 1+2' },
             ]} onChange={(e) => { const [c, r] = (e.target as HTMLSelectElement).value.split(':'); reopen({ channels: Number(c) as 1 | 2, routing: r as AudioPrefs['routing'] }); }} />
           </Field>
-          <Field label="Sample rate" hint="Device default avoids an extra resampling stage.">
-            <Select value={String(prefs.sampleRate)} options={[{ value: '0', label: 'Device default' }, { value: '44100', label: '44.1 kHz' }, { value: '48000', label: '48 kHz' }]}
+          <Field label="Sample rate" hint="Device default matches your interface and avoids extra conversion. Higher rates shorten each audio block (96 kHz: about 1.3 ms) if your interface runs at that rate too.">
+            <Select value={String(prefs.sampleRate)} options={[{ value: '0', label: 'Device default (recommended)' }, { value: '44100', label: '44.1 kHz' }, { value: '48000', label: '48 kHz' }, { value: '88200', label: '88.2 kHz' }, { value: '96000', label: '96 kHz' }]}
               onChange={async (e) => { update({ sampleRate: Number((e.target as HTMLSelectElement).value) }); await check.close(); }} />
           </Field>
           <Field label="Processing block" hint="Smaller = lower delay, more CPU. Only Chrome 153+ honours this.">
@@ -124,8 +129,26 @@ function StepInput({ prefs, update, check }: StepProps) {
         <p class="mono muted small">Running at {check.engine.info().sampleRate} Hz, {check.engine.info().renderQuantumSize}-frame blocks. Input: {check.inputLabel.value || 'default'} ({check.input?.settings.channelCount ?? '?'} ch{check.input?.settings.echoCancellation ? ', echo cancellation ON (browser ignored our request)' : ''}).</p>
       )}
       {!check.ready.value && (prefs.sampleRate !== 0 || prefs.renderSize !== 128) && <p class="muted small">Changed sample rate or block size takes effect when audio starts.</p>}
+      {check.notice.value && <Alert tone="info" live>{check.notice.value}</Alert>}
       {check.error.value && <Alert tone="danger" live>{check.error.value}</Alert>}
+      <InterfaceGuide />
     </>
+  );
+}
+
+/** Practical notes for audio interfaces, multi-effects units and USB mics. */
+function InterfaceGuide() {
+  return (
+    <details class="guide">
+      <summary>Using an audio interface, multi-effects unit or USB mic</summary>
+      <dl>
+        <div><dt>What works</dt><dd>Anything your computer lists as a sound input: audio interfaces (Focusrite, Behringer, MOTU, Audient and others), guitar multi-effects and modellers with USB audio (Line 6 Helix and POD, Boss GT, Fractal, Kemper, Zoom, NUX), USB microphones and digital mixers.</dd></div>
+        <div><dt>Windows and ASIO</dt><dd>Browsers cannot use ASIO drivers. They use the normal Windows driver that your interface also installs. Close your DAW or set it to share the device, and in Windows sound settings turn off "Enhancements" for the input. If you hear nothing, unplug and replug the device and reload this page.</dd></div>
+        <div><dt>Which inputs</dt><dd>Browsers see the first two inputs of an interface. Plug your instrument into input 1 or 2, then choose left, right, both summed, or stereo above. A multi-effects unit usually sends its processed stereo output on inputs 1+2: choose Stereo.</dd></div>
+        <div><dt>Sample rate</dt><dd>Keep "Device default" unless you know your interface's rate. If the rates don't match and your browser can't convert, Jamonline switches to the device rate for you.</dd></div>
+        <div><dt>Headphones</dt><dd>Listen through the interface's headphone output. Turn on its direct monitoring to hear yourself with no delay, and leave monitoring off here.</dd></div>
+      </dl>
+    </details>
   );
 }
 

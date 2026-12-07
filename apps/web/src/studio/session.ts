@@ -4,7 +4,7 @@
 import { signal, batch } from '@preact/signals';
 import type { ChatLine, ClientMsg, Peer, RoomState, RoomSummary, ServerMsg, SessionMode } from '@jam/protocol';
 import { api, HttpError } from '../api.ts';
-import { AudioEngine, InputChain, fromDb, watchDevices } from '../audio/engine.ts';
+import { AudioEngine, InputChain, RateMismatchError, fromDb, watchDevices } from '../audio/engine.ts';
 import { Mixer, type ChannelStrip } from '../audio/mixer.ts';
 import { Metronome } from '../audio/metronome.ts';
 import { SessionRecorder, type Take } from '../audio/recorder.ts';
@@ -15,7 +15,7 @@ import { TrackSender } from '../net/transport-track.ts';
 import { CodecSender, codecSupport, DEFAULT_CODEC, type CodecConfig } from '../net/transport-codec.ts';
 import { emptyStats, type LinkStats } from '../net/stats.ts';
 import { MUSIC_OPUS } from '../net/sdp.ts';
-import { loadPrefs, type AudioPrefs } from './prefs.ts';
+import { loadPrefs, savePrefs, type AudioPrefs } from './prefs.ts';
 import { intervalDelaySec, intervalMs } from './interval.ts';
 
 export type SessionStatus = 'idle' | 'joining' | 'live' | 'reconnecting' | 'ended' | 'error';
@@ -75,7 +75,7 @@ export class JamSession {
   get isSpectator() { return this.self.value?.role === 'spectator'; }
 
   /** Must be called from a user gesture (click) so the AudioContext may start. */
-  async join(req: { password?: string; invite?: string; asSpectator?: boolean }, prepare?: () => Promise<void>) {
+  async join(req: { password?: string; invite?: string; asSpectator?: boolean }, prepare?: () => Promise<void>, retried = false): Promise<void> {
     this.status.value = 'joining';
     this.error.value = null;
     this.joinReq = req;
@@ -128,6 +128,12 @@ export class JamSession {
       this.connectSignaling();
       this.statsTimer = setInterval(() => this.pollStats(), 1000);
     } catch (e) {
+      if (e instanceof RateMismatchError && !retried) {
+        // Interface runs at another rate and this browser can't convert: start over at the device's rate.
+        await this.teardownAudio();
+        this.prefs = savePrefs({ sampleRate: 0 });
+        return this.join(req, undefined, true);
+      }
       this.status.value = 'error';
       this.error.value = e instanceof HttpError ? e.message : e instanceof DOMException && e.name === 'NotAllowedError'
         ? 'Microphone permission was blocked. Allow audio input for this site in the browser address bar, then try again, or join as a listener.'
