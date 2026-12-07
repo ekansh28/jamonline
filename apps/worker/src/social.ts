@@ -179,6 +179,42 @@ export function socialRoutes(r: Router) {
     )).map((h) => ({ roomId: h.room_id, roomName: h.room_name, joinedAt: h.joined_at, leftAt: h.left_at })),
   }));
 
+  // ----- measured delay (matchmaking) -----
+  // The browser measures its round trip to the Worker; the Cloudflare location comes from the request, not the client.
+  r.authed('POST', '/api/me/edge', async (ctx) => {
+    if (!(await limit(ctx.env, 'latency', ctx.user.id))) throw new HttpError(429, 'rate_limited', 'Too many delay reports');
+    const b = v.body(ctx.body);
+    const rtt = b.rttMs;
+    if (typeof rtt !== 'number' || !Number.isFinite(rtt) || rtt < 1 || rtt > 2000) v.bad('rttMs must be 1..2000');
+    const colo = (ctx.request as Request & { cf?: { colo?: unknown } }).cf?.colo;
+    if (typeof colo !== 'string' || !/^[A-Z]{3}$/.test(colo)) return { ok: true, colo: null };
+    await dbOf(ctx).run('UPDATE users SET edge_colo = ?, edge_rtt_ms = ?, edge_at = ? WHERE id = ?', colo, Math.round(rtt as number), Date.now(), ctx.user.id);
+    return { ok: true, colo };
+  });
+  // Delay to people you just played with (one-way estimate, ms). Smoothed over sessions, newest weighted more.
+  r.authed('POST', '/api/me/latency', async (ctx) => {
+    if (!(await limit(ctx.env, 'latency', ctx.user.id))) throw new HttpError(429, 'rate_limited', 'Too many delay reports');
+    const b = v.body(ctx.body);
+    if (!Array.isArray(b.peers) || b.peers.length > 16) v.bad('peers must be an array of at most 16');
+    const now = Date.now();
+    const db = dbOf(ctx);
+    const stmts = [];
+    for (const p of b.peers as unknown[]) {
+      const q = v.body(p);
+      const ms = q.ms, other = q.userId;
+      if (typeof other !== 'string' || other === ctx.user.id || other.length > 64) continue;
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 1 || ms > 2000) continue;
+      const [a, bb] = ctx.user.id < other ? [ctx.user.id, other] : [other, ctx.user.id];
+      stmts.push(db.prep(
+        `INSERT INTO pair_latency (a, b, ms, n, at) SELECT ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)
+         ON CONFLICT (a, b) DO UPDATE SET ms = CAST(ROUND((pair_latency.ms * MIN(pair_latency.n, 4) + excluded.ms) / (MIN(pair_latency.n, 4) + 1.0)) AS INTEGER),
+           n = pair_latency.n + 1, at = excluded.at`,
+        a, bb, Math.round(ms), now, other));
+    }
+    if (stmts.length) await db.batch(stmts);
+    return { ok: true, saved: stmts.length };
+  });
+
   // ----- radar -----
   r.authed('GET', '/api/radar', async (ctx) => {
     const me = ctx.user;
@@ -187,7 +223,11 @@ export function socialRoutes(r: Router) {
          AND id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)
          AND id NOT IN (SELECT blocker_id FROM blocks WHERE blocked_id = ?)
        ORDER BY created_at DESC LIMIT 1000`, me.id, me.id, me.id);
-    const matches = candidates.map((c) => scoreMatch(me, c)).filter((m) => m.score > 0);
+    const played = new Map((await dbOf(ctx).all<{ other: string; ms: number }>(
+      'SELECT b AS other, ms FROM pair_latency WHERE a = ? UNION ALL SELECT a AS other, ms FROM pair_latency WHERE b = ?', me.id, me.id,
+    )).map((p) => [p.other, p.ms]));
+    const now = Date.now();
+    const matches = candidates.map((c) => scoreMatch(me, c, played.get(c.id) ?? null, now)).filter((m) => m.score > 0);
     matches.sort((a, b) => b.score - a.score || b.user.createdAt - a.user.createdAt);
     return { matches: matches.slice(0, 30) };
   });

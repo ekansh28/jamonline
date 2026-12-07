@@ -17,6 +17,9 @@ export interface UserRow {
   discoverable: number;
   created_at: number;
   is_guest: number;
+  edge_colo: string | null;
+  edge_rtt_ms: number | null;
+  edge_at: number | null;
 }
 
 export interface RoomRow {
@@ -46,5 +49,5 @@ export interface RoomRow {
   live_instruments: string;
 }
 
-export const USER_COLS = 'id, handle, display_name, pw_hash, instruments, genres, skill, region, bio, influences, looking_for_band, equipment, availability, show_region, discoverable, created_at, is_guest';
+export const USER_COLS = 'id, handle, display_name, pw_hash, instruments, genres, skill, region, bio, influences, looking_for_band, equipment, availability, show_region, discoverable, created_at, is_guest, edge_colo, edge_rtt_ms, edge_at';
 export const ROOM_COLS = 'id, name, description, mode, visibility, pw_hash, capacity, genre, skill, language, region, bpm, ts_num, ts_den, interval_bars, locked, invite_code, creator_id, creator_name, created_at, last_active_at, occupancy, live_host, live_instruments';

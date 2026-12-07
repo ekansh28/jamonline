@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import { maybeProbeEdge } from '../net/edge-probe.ts';
 import { api } from '../api.ts';
 import { navigate } from '../router.ts';
 import { AppShell, PageHeader } from '../ui/shell.tsx';
@@ -23,6 +24,8 @@ function parseInvite(raw: string) {
 }
 
 export default function Dashboard(_: { params: Record<string, string> }) {
+  // Measure delay to the nearest Cloudflare location now and then, for measured-delay matchmaking.
+  useEffect(() => { void maybeProbeEdge(); }, []);
   const user = useRequireAuth();
   useTitle('Home');
   const ready = !!user;

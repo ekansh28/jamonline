@@ -44,17 +44,48 @@ function list(xs: string[]): string {
   return xs.length <= 2 ? xs.join(' and ') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
 }
 
-export interface RadarMatch { user: PublicUser; score: number; reasons: string[]; regionDistance: number }
+/** How the delay between two people was found: played together, same Cloudflare location, or region guess. */
+export type EstSource = 'played' | 'edge' | 'region' | 'unknown';
+export interface RadarMatch { user: PublicUser; score: number; reasons: string[]; regionDistance: number; estMs: number | null; estSource: EstSource }
+
+/** Edge probes older than this are ignored (people move, ISPs re-route). */
+export const EDGE_MAX_AGE_MS = 30 * 24 * 3600_000;
+/** Allowance for buffers and audio devices on top of the network, for the edge estimate (ms). */
+export const EDGE_OVERHEAD_MS = 10;
+
+/**
+ * Estimated one-way mouth-to-ear delay between two users from measurements, or null.
+ * played: the median both sides measured while jamming. edge: both browsers reach the same Cloudflare
+ * location, so the path between them is at most half of each round trip to it, plus buffers.
+ */
+export function measuredEstimate(me: UserRow, c: UserRow, playedMs: number | null, now: number): { ms: number; source: 'played' | 'edge' } | null {
+  if (playedMs != null) return { ms: playedMs, source: 'played' };
+  const fresh = (u: UserRow) => u.edge_colo && u.edge_rtt_ms != null && u.edge_at != null && now - u.edge_at < EDGE_MAX_AGE_MS;
+  // Same location says roughly where someone is, so only for people who show their region.
+  if (c.show_region && fresh(me) && fresh(c) && me.edge_colo === c.edge_colo) {
+    return { ms: Math.round((me.edge_rtt_ms! + c.edge_rtt_ms!) / 2 + EDGE_OVERHEAD_MS), source: 'edge' };
+  }
+  return null;
+}
+
+/** 0..1 network fit for a one-way delay, on the same bands as the in-room latency grades. */
+export function delayFit(ms: number): number {
+  return ms <= 20 ? 1 : ms <= 35 ? 0.8 : ms <= 50 ? 0.5 : ms <= 80 ? 0.2 : 0.05;
+}
 
 /** Score candidate `c` for viewer `me`. Weights: network 35, genres 25, instruments 20, skill 10, availability 10. */
-export function scoreMatch(me: UserRow, c: UserRow): RadarMatch {
+export function scoreMatch(me: UserRow, c: UserRow, playedMs: number | null = null, now = Date.now()): RadarMatch {
   const mine = toPublicUser({ ...me, show_region: 1 });
   const them = toPublicUser(c); // respects their showRegion
   const reasons: string[] = [];
   let score = 0;
 
   const dist = regionDistance(mine.region, them.region);
-  if (dist >= 0) {
+  const est = measuredEstimate(me, c, playedMs, now);
+  if (est) {
+    score += 35 * delayFit(est.ms);
+    reasons.push(est.source === 'played' ? `You have played together: about ${est.ms} ms apart` : `Measured: about ${est.ms} ms apart`);
+  } else if (dist >= 0) {
     score += 35 * NET_SCORE[dist];
     reasons.push(dist === 0 ? `Same region (${RTT_TEXT[0]} round trip)` : `Estimated round trip ${RTT_TEXT[dist]}`);
   } else {
@@ -91,5 +122,8 @@ export function scoreMatch(me: UserRow, c: UserRow): RadarMatch {
   }
 
   if (them.lookingForBand) reasons.push('Looking for a band');
-  return { user: them, score: Math.round(score), reasons, regionDistance: dist };
+  return {
+    user: them, score: Math.round(score), reasons, regionDistance: dist,
+    estMs: est?.ms ?? null, estSource: est?.source ?? (dist >= 0 ? 'region' : 'unknown'),
+  };
 }

@@ -54,7 +54,7 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 | T3.1 | Profiles, privacy settings, account deletion | BE, FE | T2.1 | ✅ | server tests; screenshots |
 | T3.2 | Room discovery with filters | BE, FE | T2.1 | ✅ | server tests; `/rooms` |
 | T3.3 | Jam Radar (region distance, genres, instruments, skill, availability) | BE | T3.1 | ✅ | server tests |
-| T3.4 | Matchmaking by **measured** RTT (use stored `stats`) | BE, Net | T3.3 | ⬜ | `stats` stored but unused |
+| T3.4 | Matchmaking by **measured** RTT (use stored `stats`) | BE, Net | T3.3 | ✅ | Radar ranks by delay measured in past jams (pair_latency) or via a shared Cloudflare location (edge probe), else region; worker tests in social.test.ts, e2e/matchmaking.e2e.mjs |
 | T3.5 | Friends, bands, rehearsals, session history | BE, FE | T3.1 | ✅ | server tests; pages |
 | T3.6 | Rehearsal → room auto-creation and reminders | BE | T3.5 | ⬜ | `roomId` always null |
 | T3.7 | Guest → full account upgrade | BE, FE | T2.7 | ⬜ | |

@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import { maybeProbeEdge } from '../net/edge-probe.ts';
 import { api, type RadarMatch } from '../api.ts';
 import { AppShell, PageHeader } from '../ui/shell.tsx';
 import { Button } from '../ui/button.tsx';
@@ -10,6 +11,15 @@ import { toast } from '../ui/toast.tsx';
 import { errorMessage, label, REGION_LABEL, SKILL_LABEL } from '../ui/format.ts';
 import { useAsync, useRequireAuth, useTitle } from '../ui/use-async.ts';
 
+/** A measured delay in plain words, on the same bands as the in-room grades. */
+function measuredText(ms: number, played: boolean) {
+  const how = played ? 'measured when you played' : 'measured';
+  if (ms <= 20) return { text: `About ${ms} ms apart`, tone: 'ok' as const, hint: `Feels like the same room (${how})` };
+  if (ms <= 35) return { text: `About ${ms} ms apart`, tone: 'ok' as const, hint: `Good for Live Jam (${how})` };
+  if (ms <= 50) return { text: `About ${ms} ms apart`, tone: 'warn' as const, hint: `Playable at slower tempos (${how})` };
+  return { text: `About ${ms} ms apart`, tone: 'neutral' as const, hint: `Try Interval Jam (${how})` };
+}
+
 function distanceText(d: number) {
   if (d <= 0) return { text: 'Same region', tone: 'ok' as const, hint: 'Good for Live Jam' };
   if (d === 1) return { text: 'Neighbouring region', tone: 'ok' as const, hint: 'Live Jam likely works' };
@@ -18,6 +28,8 @@ function distanceText(d: number) {
 }
 
 export default function Radar(_: { params: Record<string, string> }) {
+  // Measure delay to the nearest Cloudflare location now and then, for measured-delay matchmaking.
+  useEffect(() => { void maybeProbeEdge(); }, []);
   const user = useRequireAuth();
   useTitle('Jam Radar');
   const radar = useAsync(() => api.radar().then((r) => r.matches), [], !!user);
@@ -29,7 +41,7 @@ export default function Radar(_: { params: Record<string, string> }) {
     <AppShell>
       <PageHeader
         title="Jam Radar"
-        description="Musicians who might fit with you, ranked by instruments that complement yours, shared genres, level and how close your regions are (closer means lower latency)."
+        description="Musicians who might fit with you, ranked by instruments that complement yours, shared genres, level and the delay between you: measured when you have played together or share a nearby Cloudflare location, otherwise estimated from your regions."
       />
       {incomplete && (
         <div class="alert alert-info" style={{ marginBottom: 'var(--s-5)' }}>
@@ -54,7 +66,7 @@ export default function Radar(_: { params: Record<string, string> }) {
           )}
       </section>
       <p class="text-sm subtle" style={{ marginTop: 'var(--s-6)' }}>
-        You appear on other people's radar only if discovery is on in <a href="/settings">Settings</a>. Only your coarse region is used, never your location.
+        You appear on other people's radar only if discovery is on in <a href="/settings">Settings</a>. Matching uses your coarse region, the delay from your browser to its nearest Cloudflare data centre, and the delay to people you have played with. Those delays are never shown to anyone, only the estimate between you and a match, and your location is never used.
       </p>
     </AppShell>
   );
@@ -63,7 +75,7 @@ export default function Radar(_: { params: Record<string, string> }) {
 function MatchCard({ m }: { m: RadarMatch }) {
   const [state, setState] = useState<'idle' | 'busy' | 'sent'>('idle');
   const u = m.user;
-  const dist = distanceText(m.regionDistance);
+  const dist = m.estMs != null ? measuredText(m.estMs, m.estSource === 'played') : distanceText(m.regionDistance);
   const pct = Math.round(Math.max(0, Math.min(1, m.score > 1 ? m.score / 100 : m.score)) * 100);
   const add = async () => {
     setState('busy');

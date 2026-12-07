@@ -1,6 +1,7 @@
 // JamSession: owns everything a live room needs (engine, input, signaling, peer links, mixer,
 // metronome, recorder) and exposes coarse reactive state for the UI. High-rate data (meters,
 // per-sample anything) never goes through signals: the UI reads meter views in its own rAF loop.
+import { median, reportPairs } from '../net/edge-probe.ts';
 import { recallMaster, recallStrip } from './mix-memory.ts';
 import { signal, batch } from '@preact/signals';
 import type { ChatLine, ClientMsg, Peer, RoomState, RoomSummary, ServerMsg, SessionMode } from '@jam/protocol';
@@ -53,6 +54,9 @@ export class JamSession {
   /** Musicians too far away (network delay) to play in time with, for the Interval suggestion. */
   readonly farPeers = signal<{ id: string; name: string; ms: number }[]>([]);
   private readonly farTracker = new FarTracker();
+  /** Delay samples per musician (by user id), sent once at the end for measured-delay matchmaking. */
+  private readonly delaySamples = new Map<string, number[]>();
+  private readonly onPageHide = () => this.flushDelays();
   /** Test hook: pretend every musician is this far away (ms), from localStorage 'jam.debug.v1' {"netMs":60}. */
   private readonly debugNetMs: number | null = (() => { try { const v = JSON.parse(localStorage.getItem('jam.debug.v1') ?? 'null')?.netMs; return typeof v === 'number' ? v : null; } catch { return null; } })();
   readonly recordingLocal = signal(false);
@@ -264,6 +268,7 @@ export class JamSession {
       },
     });
     this.sig.connect();
+    addEventListener('pagehide', this.onPageHide);
   }
 
   private send(m: ClientMsg) { this.sig?.send(m); }
@@ -491,7 +496,15 @@ export class JamSession {
         map.set(id, { ...cur, stats: s, estLatencyMs: est });
         changed = true;
         if (this.mode === 'interval') this.updateIntervalDelay(id, net !== null ? net + (s.jitterBufferMs ?? 0) : null);
-        else if (this.linkRel.get(id) === 'mesh' && cur.peer.role !== 'spectator' && !this.isSpectator) this.farTracker.update(id, this.debugNetMs ?? net, performance.now());
+        else if (this.linkRel.get(id) === 'mesh' && cur.peer.role !== 'spectator' && !this.isSpectator) {
+          this.farTracker.update(id, this.debugNetMs ?? net, performance.now());
+          if (est !== null && cur.peer.userId !== this.self.value?.userId) {
+            const xs = this.delaySamples.get(cur.peer.userId) ?? [];
+            xs.push(est);
+            if (xs.length > 600) xs.shift();
+            this.delaySamples.set(cur.peer.userId, xs);
+          }
+        }
         // Link stats stay in the browser: sending them to the room server was its largest cost per person.
       } catch { /* closed mid-poll */ }
     }
@@ -629,7 +642,20 @@ export class JamSession {
     }
   }
 
+  /** Report the median delay to each musician played with for at least 5 stats samples, then forget them. */
+  private flushDelays() {
+    const peers: { userId: string; ms: number }[] = [];
+    for (const [userId, xs] of this.delaySamples) {
+      const m = xs.length >= 5 ? median(xs) : null;
+      if (m !== null) peers.push({ userId, ms: Math.round(m) });
+    }
+    this.delaySamples.clear();
+    reportPairs(peers);
+  }
+
   async leave() {
+    this.flushDelays();
+    removeEventListener('pagehide', this.onPageHide);
     if (this.recordingLocal.value) await this.stopRecording().catch(() => {});
     this.sig?.close();
     this.sig = null;

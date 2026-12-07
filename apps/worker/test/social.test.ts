@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
-import { regionDistance } from '../src/radar.ts';
+import { delayFit, measuredEstimate, regionDistance } from '../src/radar.ts';
 import { Client, newUser, start, type TestServer } from './helpers.ts';
 
 let s: TestServer;
@@ -133,6 +133,50 @@ describe('radar', () => {
       assert.equal(pr.regionDistance, -1);
       assert.equal(pr.user.region, null);
       assert.ok(!JSON.stringify(res.body).includes('pw_hash'));
+    } finally { await s2.close(); }
+  });
+
+  test('measured delay: played-together beats same Cloudflare location beats region; hidden region gets no edge estimate', () => {
+    const now = 1_000_000_000_000;
+    const u = (o: any) => ({ show_region: 1, edge_colo: 'FRA', edge_rtt_ms: 12, edge_at: now - 1000, ...o });
+    assert.deepEqual(measuredEstimate(u({}) as any, u({ edge_rtt_ms: 20 }) as any, null, now), { ms: 26, source: 'edge' });
+    assert.deepEqual(measuredEstimate(u({}) as any, u({}) as any, 31, now), { ms: 31, source: 'played' });
+    assert.equal(measuredEstimate(u({}) as any, u({ edge_colo: 'AMS' }) as any, null, now), null, 'different location');
+    assert.equal(measuredEstimate(u({}) as any, u({ show_region: 0 }) as any, null, now), null, 'region hidden');
+    assert.equal(measuredEstimate(u({ edge_at: now - 40 * 86400_000 }) as any, u({}) as any, null, now), null, 'stale probe');
+    assert.ok(delayFit(15) > delayFit(30) && delayFit(30) > delayFit(45) && delayFit(45) > delayFit(70));
+  });
+
+  test('edge probe and played-together delay feed the radar', async () => {
+    const s2 = await start();
+    try {
+      const prof = { region: 'eu-west', genres: ['jazz'], instruments: ['keys'], skill: 'advanced', privacy: { discoverable: true, showRegion: true } };
+      const me = await newUser(s2.base, prof);
+      const near = await newUser(s2.base, { ...prof, instruments: ['bass'] });
+      const jammed = await newUser(s2.base, { ...prof, instruments: ['drums'] });
+      assert.equal((await me.post('/api/me/edge', { rttMs: 'x' })).status, 400);
+      for (const [c, rtt] of [[me, 10], [near, 14]] as const) {
+        const r = await c.post('/api/me/edge', { rttMs: rtt });
+        assert.equal(r.status, 200);
+        assert.match(String(r.body.colo), /^[A-Z]{3}$/, 'local dev reports a Cloudflare location');
+      }
+      const lat = await me.post('/api/me/latency', { peers: [{ userId: jammed.user.id, ms: 40 }, { userId: me.user.id, ms: 5 }, { userId: 'nobody', ms: 9 }] });
+      assert.equal(lat.status, 200);
+      await jammed.post('/api/me/latency', { peers: [{ userId: me.user.id, ms: 50 }] });
+      const rows = await s2.sql('SELECT a, b, ms, n FROM pair_latency');
+      assert.equal(rows.length, 1, 'self and unknown users are ignored');
+      assert.equal(rows[0].ms, 45);
+      assert.equal(rows[0].n, 2);
+      const res = await me.get('/api/radar');
+      const by = new Map(res.body.matches.map((m: any) => [m.user.id, m]));
+      const n = by.get(near.user.id) as any, j = by.get(jammed.user.id) as any;
+      assert.equal(n.estSource, 'edge');
+      assert.equal(n.estMs, 22);
+      assert.ok(n.reasons.some((r: string) => /Measured: about 22 ms/.test(r)));
+      assert.equal(j.estSource, 'played');
+      assert.ok(j.reasons.some((r: string) => /played together: about 45 ms/.test(r)));
+      assert.ok(n.score > j.score, 'closer by measurement ranks higher');
+      assert.ok(!JSON.stringify(res.body).includes('edge_'), 'raw probe data is never sent');
     } finally { await s2.close(); }
   });
 });

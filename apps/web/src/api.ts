@@ -33,7 +33,11 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 export interface RoomFilters {
   q?: string; mode?: string; genre?: string; skill?: string; language?: string; region?: string; instrument?: string;
 }
-export interface RadarMatch { user: PublicUser; score: number; reasons: string[]; regionDistance: number }
+export interface RadarMatch {
+  user: PublicUser; score: number; reasons: string[]; regionDistance: number;
+  /** Estimated one-way delay between you (ms), from measurements; null when only the region is known. */
+  estMs: number | null; estSource: 'played' | 'edge' | 'region' | 'unknown';
+}
 export interface Band { id: string; name: string; description: string; members: { user: PublicUser; role: 'owner' | 'member' }[]; createdAt: number }
 export interface Rehearsal { id: string; bandId: string; title: string; startsAt: number; durationMin: number; roomId: string | null }
 export interface SessionHistoryItem { roomId: string; roomName: string; joinedAt: number; leftAt: number | null }
@@ -68,6 +72,7 @@ export const api = {
   },
 
   radar: () => req<{ matches: RadarMatch[] }>('GET', '/api/radar'),
+  reportEdge: (rttMs: number) => req<{ ok: true; colo: string | null }>('POST', '/api/me/edge', { rttMs }),
   friends: () => req<{ friends: FriendEntry[] }>('GET', '/api/friends'),
   addFriend: (handle: string) => req<void>('POST', '/api/friends', { handle }),
   removeFriend: (userId: string) => req<void>('DELETE', '/api/friends/' + userId),

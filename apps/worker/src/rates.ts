@@ -19,6 +19,8 @@ export interface RateRules {
   report: RateRule;
   /** WS upgrade attempts, per IP (per isolate) */
   wsUpgrade: RateRule;
+  /** delay reports (edge probe, measured pairs), per user (per isolate) */
+  latency: RateRule;
 }
 
 const MIN = 60_000;
@@ -27,6 +29,7 @@ export const DEFAULT_RATES: RateRules = {
   roomCreate: { capacity: 10, windowMs: 10 * MIN },
   join: { capacity: 30, windowMs: MIN },
   chat: { capacity: 5, windowMs: 3_000 },
+  latency: { capacity: 6, windowMs: 10 * MIN },
   signal: { capacity: 200, windowMs: 10_000 },
   wsAny: { capacity: 600, windowMs: 10_000 },
   api: { capacity: 600, windowMs: MIN },
