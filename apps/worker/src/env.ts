@@ -40,6 +40,9 @@ export interface Env {
   MAX_LIVE_PEOPLE?: string;
   /** Capacity guard: most room joins per UTC day, to stay inside the plan's daily request allowance (0 = no limit). */
   DAILY_JOIN_LIMIT?: string;
+  /** How long a room waits to write its occupancy to the Store after a change, so bursts of joins/leaves
+   *  cost one write (ms; 0 = write immediately). */
+  MIRROR_DELAY_MS?: string;
 }
 
 const MIN = 60_000;
@@ -55,6 +58,7 @@ export interface Config {
   ticketTtlMs: number;
   maxLivePeople: number;
   dailyJoinLimit: number;
+  mirrorDelayMs: number;
   reconnectGraceMs: number;
   idleUnlistMs: number;
   trustProxy: boolean;
@@ -98,6 +102,7 @@ export function config(env: Env): Config {
     ticketTtlMs: num(env.TICKET_TTL_MS, 60_000, 1, 3600_000),
     maxLivePeople: num(env.MAX_LIVE_PEOPLE, 0, 0, 1_000_000),
     dailyJoinLimit: num(env.DAILY_JOIN_LIMIT, 0, 0, 100_000_000),
+    mirrorDelayMs: num(env.MIRROR_DELAY_MS, 3000, 0, 60_000),
     reconnectGraceMs: num(env.RECONNECT_GRACE_MS, 60_000, 0, 3600_000),
     idleUnlistMs: num(env.IDLE_UNLIST_MS, 30 * MIN, 1, 7 * 24 * 60 * MIN),
     trustProxy: env.TRUST_PROXY === '1',

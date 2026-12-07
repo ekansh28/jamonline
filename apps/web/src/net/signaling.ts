@@ -17,6 +17,16 @@ export const localNow = () => performance.timeOrigin + performance.now();
 /** Close codes 4000–4099 are terminal (kicked, forbidden, room closed): do not reconnect. */
 const isTerminal = (code: number) => code >= 4000 && code < 4100;
 
+/** How often to re-sync the clock after the initial burst.
+ *  'tight': shared timing is in use (metronome running, Interval mode), 'relaxed': nothing is timed,
+ *  'off': this client never needs server time again (listeners). Each sync wakes the room's server object,
+ *  which is the main per-person server cost, so it only happens as often as the music needs. */
+export type ClockMode = 'tight' | 'relaxed' | 'off';
+export const CLOCK_INTERVAL_MS: Record<ClockMode, number> = { tight: 30_000, relaxed: 300_000, off: Infinity };
+/** Keeps proxies from closing a quiet socket. Answered by the runtime without waking the room. */
+export const KEEPALIVE_MS = 30_000;
+const BURST = 8;
+
 export class SignalingClient {
   readonly clock = new ClockSync(localNow);
   state: SignalingState = 'closed';
@@ -26,6 +36,8 @@ export class SignalingClient {
   private clockTimer: ReturnType<typeof setTimeout> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private pings = 0;
+  private clockMode: ClockMode = 'relaxed';
+  private keepalive: ReturnType<typeof setInterval> | undefined;
   private readonly opts: SignalingOptions;
 
   constructor(opts: SignalingOptions) { this.opts = opts; }
@@ -53,8 +65,11 @@ export class SignalingClient {
       this.pings = 0;
       this.setState('open');
       this.pingClock();
+      clearInterval(this.keepalive);
+      this.keepalive = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send('ping'); }, KEEPALIVE_MS);
     };
     ws.onmessage = (e) => {
+      if (e.data === 'pong') return;
       let m: ServerMsg;
       try { m = JSON.parse(e.data as string); } catch { return; }
       if (m.t === 'clock') { this.clock.add(m.c0, m.s); return; }
@@ -62,6 +77,7 @@ export class SignalingClient {
     };
     ws.onclose = (e) => {
       clearTimeout(this.clockTimer);
+      clearInterval(this.keepalive);
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.stopped || isTerminal(e.code)) { this.setState('closed', { code: e.code, reason: e.reason }); return; }
@@ -76,12 +92,28 @@ export class SignalingClient {
     this.retryTimer = setTimeout(() => this.open(), delay);
   }
 
-  /** Burst of pings at start (fast convergence), then every 10 s to track drift. */
+  /** Changes the re-sync cadence. Moving to 'tight' runs a short burst first so timing is fresh. */
+  setClockMode(mode: ClockMode) {
+    if (mode === this.clockMode) return;
+    const wasTight = this.clockMode === 'tight';
+    this.clockMode = mode;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.pings < BURST) return;
+    clearTimeout(this.clockTimer);
+    if (mode === 'tight' && !wasTight) { this.pings = BURST - 3; this.pingClock(); }
+    else this.scheduleClock();
+  }
+
+  /** Burst of pings at start (fast convergence), then at the cadence of the current clock mode. */
   private pingClock() {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ t: 'clock', c0: localNow() } satisfies ClientMsg));
     this.pings++;
-    this.clockTimer = setTimeout(() => this.pingClock(), this.pings < 8 ? 250 : 10_000);
+    this.scheduleClock();
+  }
+
+  private scheduleClock() {
+    const wait = this.pings < BURST ? 250 : CLOCK_INTERVAL_MS[this.clockMode];
+    if (Number.isFinite(wait)) this.clockTimer = setTimeout(() => this.pingClock(), wait);
   }
 
   send(m: ClientMsg): boolean {
@@ -93,6 +125,7 @@ export class SignalingClient {
   close() {
     this.stopped = true;
     clearTimeout(this.clockTimer);
+    clearInterval(this.keepalive);
     clearTimeout(this.retryTimer);
     const ws = this.ws;
     this.ws = null;

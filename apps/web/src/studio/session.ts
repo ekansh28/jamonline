@@ -216,6 +216,7 @@ export class JamSession {
       case 'peer-update': {
         if (m.peer.id === this.self.value?.id) {
           this.self.value = m.peer;
+          this.updateClockMode();
           // Promoted from listener: connect to the other listeners too.
           for (const r of this.remotes.value.values()) if (!this.links.has(r.peer.id) && this.wantsLink(r.peer)) this.createLink(r.peer);
           break;
@@ -338,9 +339,7 @@ export class JamSession {
         map.set(id, { ...cur, stats: s, estLatencyMs: est });
         changed = true;
         if (this.mode === 'interval') this.updateIntervalDelay(id, net !== null ? net + (s.jitterBufferMs ?? 0) : null);
-        if (s.rttMs !== null && Math.random() < 0.2) {
-          this.send({ t: 'stats', peerId: id, rttMs: s.rttMs, jitterMs: s.jitterMs ?? 0, lossPct: s.lossPct ?? 0, relayed: !!s.relayed });
-        }
+        // Link stats stay in the browser: sending them to the room server was its largest cost per person.
       } catch { /* closed mid-poll */ }
     }
     if (changed) this.remotes.value = map;
@@ -360,9 +359,19 @@ export class JamSession {
     d.delayTime.setValueAtTime(sec, this.engine.ctx.currentTime);
   }
 
+  /** Re-sync the shared clock only as often as the music needs it (each sync wakes the room server). */
+  private updateClockMode() {
+    const room = this.room.value;
+    if (!this.sig || !room) return;
+    const timed = room.metronome.running || room.mode === 'interval';
+    // Listeners send no timed audio; they only need the clock to keep a running click roughly in place.
+    this.sig.setClockMode(this.isSpectator ? (timed ? 'relaxed' : 'off') : timed ? 'tight' : 'relaxed');
+  }
+
   private applyMetronome() {
     const room = this.room.value;
     const met = this.metronome;
+    this.updateClockMode();
     if (!room || !met || !this.sig) return;
     if (room.mode === 'interval') {
       for (const id of this.delays.keys()) { this.intervalApplied.delete(id); this.updateIntervalDelay(id, null); }

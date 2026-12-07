@@ -24,6 +24,8 @@ export interface Overrides {
   turnSecret?: string;
   maxLivePeople?: number;
   dailyJoinLimit?: number;
+  /** default 0 (write occupancy immediately) so tests can assert it right after a join */
+  mirrorDelayMs?: number;
   /** serve this directory as the static assets instead of ../web/dist */
   assets?: string;
 }
@@ -65,6 +67,7 @@ export async function start(o: Overrides = {}): Promise<TestServer> {
     CF_TURN_KEY_API_TOKEN: '',
     MAX_LIVE_PEOPLE: String(o.maxLivePeople ?? 0),
     DAILY_JOIN_LIMIT: String(o.dailyJoinLimit ?? 0),
+    MIRROR_DELAY_MS: String(o.mirrorDelayMs ?? 0),
     ...(o.ticketTtlMs !== undefined ? { TICKET_TTL_MS: String(o.ticketTtlMs) } : {}),
     ...(o.idleUnlistMs !== undefined ? { IDLE_UNLIST_MS: String(o.idleUnlistMs) } : {}),
   };

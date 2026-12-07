@@ -166,6 +166,24 @@ export class Room extends DurableObject<Env> {
     try { c.ws.serializeAttachment(c.att); } catch { /* closed */ }
   }
 
+  /** Coalesces listing updates: the first change arms an alarm, later changes in the window ride along. */
+  private async scheduleMirror() {
+    const delay = this.cfg.mirrorDelayMs;
+    if (delay <= 0) return this.mirror();
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + delay);
+  }
+
+  override alarm(): Promise<void> {
+    return this.serial(async () => {
+      if (!this.meta) {
+        const got = await this.ctx.storage.get<Meta>('meta');
+        if (!got) return;
+        this.meta = got;
+      }
+      await this.mirror(); // skipped when nothing the listing shows has changed
+    });
+  }
+
   /** Writes what the room listing needs (occupancy, live host, musicians' instruments) to D1. */
   private async mirror(force = false) {
     if (!this.meta) return;
@@ -327,9 +345,19 @@ export class Room extends DurableObject<Env> {
 
   private async attach(ws: WebSocket, t: TicketPayload) {
     const roomOk = await this.ensure(t.roomId);
-    const user = await this.db.get<Pick<UserRow, 'id' | 'display_name' | 'instruments'>>('SELECT id, display_name, instruments FROM users WHERE id = ?', t.userId);
-    if (!user || !roomOk) return this.fail(ws, 'not_found', 'Room or user no longer exists');
-    if (this.bans.has(user.id)) return this.fail(ws, 'banned', 'You were removed from this room');
+    if (!roomOk) return this.fail(ws, 'not_found', 'Room or user no longer exists');
+    if (this.bans.has(t.userId)) return this.fail(ws, 'banned', 'You were removed from this room');
+    // One Store round trip for everything a join needs: the user, a history row, and their block list.
+    const [userRes, insRes, blockRes] = await this.db.batch([
+      this.db.prep('SELECT id, display_name, instruments FROM users WHERE id = ?', t.userId),
+      this.db.prep('INSERT INTO history (user_id, room_id, room_name, joined_at) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)',
+        t.userId, t.roomId, this.state!.name, Date.now(), t.userId),
+      this.db.prep('SELECT blocked_id FROM blocks WHERE blocker_id = ?', t.userId),
+    ]);
+    const user = (userRes.results as Pick<UserRow, 'id' | 'display_name' | 'instruments'>[])[0];
+    if (!user) return this.fail(ws, 'not_found', 'Room or user no longer exists');
+    const historyId = insRes.meta.changes ? Number(insRes.meta.last_row_id) : 0;
+    const blockedByMe = new Set((blockRes.results as { blocked_id: string }[]).map((r) => r.blocked_id));
 
     const replaced = this.peerByUser(user.id);
     let role: Role = t.role;
@@ -367,14 +395,12 @@ export class Room extends DurableObject<Env> {
       id: newId(6), userId: user.id, name: user.display_name, role, instrument,
       color: replaced ? replaced.att.peer.color : this.pickColor(), ready: false, muted: false,
     };
-    const ins = await this.db.run('INSERT INTO history (user_id, room_id, room_name, joined_at) VALUES (?, ?, ?, ?)', user.id, t.roomId, this.state!.name, Date.now());
-    const conn: Conn = { ws, att: { peer, joinSeq: this.seq, historyId: Number(ins.meta.last_row_id) } };
+    const conn: Conn = { ws, att: { peer, joinSeq: this.seq, historyId } };
     this.setAttachment(conn);
     this.peers.set(peer.id, conn);
     await this.ctx.storage.put('seq', this.seq);
-    await this.mirror(true);
+    await this.scheduleMirror();
 
-    const blockedByMe = new Set((await this.db.all<{ blocked_id: string }>('SELECT blocked_id FROM blocks WHERE blocker_id = ?', user.id)).map((r) => r.blocked_id));
     send(ws, {
       t: 'welcome',
       self: peer,
@@ -413,7 +439,7 @@ export class Room extends DurableObject<Env> {
       this.state.recording = { active: false, by: null, startAt: 0 };
       await this.saveState();
     }
-    await this.mirror(true);
+    await this.scheduleMirror();
     log(this.env, { msg: 'ws_leave', room: this.meta?.roomId, peer: peer.id });
   }
 
@@ -529,7 +555,7 @@ export class Room extends DurableObject<Env> {
         if (changed) {
           this.setAttachment(conn);
           this.broadcast({ t: 'peer-update', peer: me });
-          await this.mirror();
+          await this.scheduleMirror();
         }
         return;
       }
@@ -638,7 +664,7 @@ export class Room extends DurableObject<Env> {
         }
         this.setAttachment(target);
         this.broadcast({ t: 'peer-update', peer: target.att.peer });
-        await this.mirror();
+        await this.scheduleMirror();
         return;
       }
       case 'stats': {

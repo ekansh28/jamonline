@@ -77,3 +77,14 @@ test('opus munging sets music params, ptime, keeps other sections', () => {
   assert.equal(mungeOpus(out, MUSIC_OPUS), out, 'idempotent');
   assert.equal(mungeOpus('v=0\r\n', MUSIC_OPUS), 'v=0\r\n');
 });
+
+test('clock sync drops samples older than the max age so slow re-syncs still track drift', () => {
+  let t = 0;
+  const c = new ClockSync(() => t, 16, 60_000);
+  c.add(0, 1000 + 1, 2); // very good sample (rtt 2), offset 1000
+  assert.equal(c.offset, 1000);
+  // 2 minutes later the clocks have drifted by 5 ms; the new samples have worse RTT
+  for (let i = 0; i < 6; i++) c.add(120_000 + i, 120_000 + i + 1005 + 10, 120_000 + i + 20);
+  assert.equal(c.rtt, 20); // the old rtt-2 sample aged out
+  assert.ok(Math.abs(c.offset - 1005) < 0.5, String(c.offset));
+});

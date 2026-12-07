@@ -43,3 +43,20 @@ test('capacity guard: max live people refuses newcomers but lets people in the r
   assert.equal((await g1.post(`/api/rooms/${room.id}/join`, {})).status, 200);
   w1.w.close(); w2.w.close();
 });
+
+test('room listing writes are coalesced: a burst of joins becomes one occupancy update', async () => {
+  const s = await start({ mirrorDelayMs: 800 });
+  servers.push(s);
+  const host = await newUser(s.base);
+  const room = (await host.post('/api/rooms', roomBody({ visibility: 'public' }))).body.room;
+  const guests = await Promise.all([1, 2, 3].map(async (i) => { const g = new Client(s.base); await g.post('/api/auth/guest', { displayName: 'G' + i }); return g; }));
+  const ws = [await joinWs(s, host, room.id)];
+  for (const g of guests) ws.push(await joinWs(s, g, room.id));
+  const occ = async () => (await s.sql<{ o: number }>(`SELECT occupancy AS o FROM rooms WHERE id = '${room.id}'`))[0].o;
+  assert.equal(await occ(), 0, 'not written yet inside the window');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await occ(), 4);
+  const hist = await s.sql<{ n: number }>(`SELECT COUNT(*) AS n FROM history WHERE room_id = '${room.id}'`);
+  assert.equal(hist[0].n, 4, 'each join still records history');
+  for (const w of ws) w.w.close();
+});
