@@ -3,7 +3,7 @@
 
 import workletUrl from './worklets/processors.worklet.ts?worker&url';
 import { METER_LEN, PS_LEN } from './worklets/meter-math.ts';
-import { Ring, allocRing } from './ring.ts';
+import { Ring, allocRing, type RingBuffers } from './ring.ts';
 import type { JitterConfig } from './jitter.ts';
 
 export type Routing = 'stereo' | 'mono-left' | 'mono-right' | 'mono-sum';
@@ -144,6 +144,7 @@ export class AudioEngine {
     return {
       node,
       stats,
+      shared: statsSab ? { ring, statsSab } : undefined,
       write: (planes: Float32Array[], frames: number) => {
         if (writer) writer.write(planes, frames);
         else node.port.postMessage({ push: planes.map((p) => p.slice(0, frames)) });
@@ -167,6 +168,8 @@ export class AudioEngine {
 
 export interface PlayoutHandle {
   node: AudioWorkletNode;
+  /** With cross-origin isolation: the ring and stats memory, so a worker can feed this node directly. */
+  shared?: { ring: RingBuffers; statsSab: SharedArrayBuffer };
   /** Layout: see PS_* in worklets/meter-math.ts */
   stats: Float32Array;
   write(planes: Float32Array[], frames: number): void;

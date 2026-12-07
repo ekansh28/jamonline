@@ -9,7 +9,7 @@
 import type { AudioEngine, InputChain } from './engine.ts';
 import { makeChirp, summarize, type LatencySummary } from './onset.ts';
 import { allocRing, Ring } from './ring.ts';
-import { CodecReceiver, CodecSender, type CodecConfig } from '../net/transport-codec.ts';
+import { CodecReceiver, CodecSender, type CodecConfig, pagePlayoutHost } from '../net/transport-codec.ts';
 import { FLAG_ECHO_REQ } from '../net/packet.ts';
 import type { PeerLink } from '../net/peer.ts';
 
@@ -87,10 +87,9 @@ export async function measureNetworkEcho(
   const ringBufs = allocRing(2, 1 << 14, shared);
   cap.port.postMessage({ tap: ringBufs });
   r.impulse.connect(cap).connect(engine.sink);
-  const sender = new CodecSender(engine, { ring: new Ring(ringBufs), shared, port: cap.port }, cfg, encodeRate, toShared, FLAG_ECHO_REQ);
+  const sender = new CodecSender(engine.ctx.sampleRate, { ring: new Ring(ringBufs), shared, port: cap.port }, cfg, encodeRate, toShared, FLAG_ECHO_REQ);
   sender.addChannel(link.echoDc);
-  const rx = new CodecReceiver(engine, toShared);
-  rx.output.connect(r.detect);
+  const rx = new CodecReceiver(pagePlayoutHost(engine, r.detect), toShared);
   link.onEchoReply = (buf) => rx.handlePacket(buf);
   sender.start();
   try {

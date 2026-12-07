@@ -8,11 +8,13 @@ import { AudioEngine, InputChain, RateMismatchError, fromDb, watchDevices } from
 import { Mixer, type ChannelStrip } from '../audio/mixer.ts';
 import { Metronome } from '../audio/metronome.ts';
 import { SessionRecorder, type Take } from '../audio/recorder.ts';
-import { allocRing, Ring } from '../audio/ring.ts';
+import { allocRing, Ring, type RingBuffers } from '../audio/ring.ts';
 import { SignalingClient, type SignalingState } from '../net/signaling.ts';
 import { PeerLink, type LinkState } from '../net/peer.ts';
 import { TrackSender } from '../net/transport-track.ts';
-import { CodecSender, codecSupport, DEFAULT_CODEC, type CodecConfig } from '../net/transport-codec.ts';
+import { CodecSender, codecSupport, DEFAULT_CODEC, type CodecConfig, type SenderLike } from '../net/transport-codec.ts';
+import { CodecWorkerHost } from '../net/codec-host.ts';
+import type { PacketSource } from '../net/peer.ts';
 import { PacketFanout } from '../net/feed.ts';
 import { emptyStats, type LinkStats } from '../net/stats.ts';
 import { MUSIC_OPUS } from '../net/sdp.ts';
@@ -61,7 +63,9 @@ export class JamSession {
   private strips = new Map<string, ChannelStrip>();
   private delays = new Map<string, DelayNode>();
   private trackSender: TrackSender | null = null;
-  private codecSender: CodecSender | null = null;
+  private codecSender: SenderLike | null = null;
+  /** Runs the low-latency audio path off the main thread where the browser allows it. */
+  private codecHost: CodecWorkerHost | null = null;
   private sendGain: GainNode | null = null;
   private sendCap: AudioWorkletNode | null = null;
   private canDecodeCodec = false;
@@ -71,9 +75,9 @@ export class JamSession {
   /** Relationship each open link was created for (mesh / parent / child / child-mix). */
   private linkRel = new Map<string, LinkRel>();
   /** Forwards the broadcast stream to our children in the listener tree. */
-  private fanout = new PacketFanout();
+  private fanout: PacketSource & { close(): void; send?(buf: ArrayBuffer): void } = new PacketFanout();
   /** Only on the mix node: sum of the musicians → one Opus encoder → children. */
-  private feed: { bus: GainNode; cap: AudioWorkletNode; sender: CodecSender } | null = null;
+  private feed: { bus: GainNode; cap: AudioWorkletNode; sender: SenderLike } | null = null;
   private iceServers: RTCIceServer[] = [];
   private statsTimer: ReturnType<typeof setInterval> | undefined;
   private unwatch: (() => void) | null = null;
@@ -126,20 +130,23 @@ export class JamSession {
       this.canDecodeCodec = sup.decode;
       this.caps = { decode: sup.decode, encode: sup.encode };
       this.encodeRate = sup.encodeRate || 48000;
+      if (sup.encode || sup.decode) {
+        this.codecHost = await CodecWorkerHost.create(engine, () => this.sig?.clock.offset ?? 0).catch(() => null);
+        if (this.codecHost) this.fanout = this.codecHost.fanout;
+      }
       if (sup.encode) {
         // Dedicated send-tap node after the mute gain, so muting never touches meters/monitoring.
-        const shared = engine.shared && typeof (Atomics as unknown as { waitAsync?: unknown }).waitAsync === 'function';
+        const shared = !!this.codecHost || (engine.shared && typeof (Atomics as unknown as { waitAsync?: unknown }).waitAsync === 'function');
         const rb = allocRing(2, 1 << 14, shared);
         this.sendCap = new AudioWorkletNode(engine.ctx, 'jam-input', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: {} });
         this.sendCap.port.postMessage({ tap: rb });
         this.sendGain.connect(this.sendCap).connect(engine.sink);
-        this.codecSender = new CodecSender(engine, { ring: new Ring(rb), shared, port: this.sendCap.port }, cfg, sup.encodeRate, (p) => this.toShared(p));
-        this.codecSender.start();
+        this.codecSender = this.newSender(rb, shared, this.sendCap.port, cfg);
         // Test hook (e2e): {"red":"on"|"off","drop":0.1} in localStorage 'jam.debug.v1'.
         try {
           const dbg = JSON.parse(localStorage.getItem('jam.debug.v1') ?? 'null') as { red?: 'on' | 'off'; drop?: number } | null;
-          if (dbg?.red === 'on' || dbg?.red === 'off') this.codecSender.redundancy = dbg.red;
-          if (typeof dbg?.drop === 'number') this.codecSender.testDropRate = Math.min(0.5, Math.max(0, dbg.drop));
+          if (dbg?.red === 'on' || dbg?.red === 'off') this.codecSender.setRedundancy(dbg.red);
+          if (typeof dbg?.drop === 'number') this.codecSender.setTestDropRate(dbg.drop);
         } catch { /* no storage */ }
       }
 
@@ -193,6 +200,14 @@ export class JamSession {
 
   /** Current time on the shared (server-synchronised) clock, ms. */
   sharedNow() { return this.sig ? this.sig.clock.serverNow() : Date.now(); }
+
+  /** An encoder for a capture ring: in the codec worker when there is one, else on this thread. */
+  private newSender(rb: RingBuffers, shared: boolean, port: MessagePort, cfg: CodecConfig): SenderLike {
+    if (this.codecHost) return this.codecHost.sender(rb, cfg, this.encodeRate);
+    const s = new CodecSender(this.engine!.ctx.sampleRate, { ring: new Ring(rb), shared, port }, cfg, this.encodeRate, (p) => this.toShared(p));
+    s.start();
+    return s;
+  }
 
   private toShared(perfMs: number) {
     const local = performance.timeOrigin + perfMs;
@@ -346,7 +361,8 @@ export class JamSession {
       trackSender: this.trackSender!,
       codecSender: rel === 'child-mix' ? this.feed?.sender ?? null : rel === 'child' ? this.fanout : spectator || tree ? null : this.codecSender,
       noTrack: spectator,
-      onAudioPacket: rel === 'parent' ? (b) => this.fanout.send(b) : undefined,
+      onAudioPacket: rel === 'parent' ? (b) => this.fanout.send?.(b) : undefined,
+      codecHost: this.codecHost,
       canDecodeCodec: this.canDecodeCodec,
       opus: { ...MUSIC_OPUS, maxAverageBitrate: this.prefs.bitrateKbps * 1000 },
       // Studio mode trades a little delay for robustness; the broadcast stream (20 ms frames) gets a 40 ms cushion.
@@ -384,14 +400,13 @@ export class JamSession {
       return;
     }
     const engine = this.engine;
-    const shared = engine.shared && typeof (Atomics as unknown as { waitAsync?: unknown }).waitAsync === 'function';
+    const shared = !!this.codecHost || (engine.shared && typeof (Atomics as unknown as { waitAsync?: unknown }).waitAsync === 'function');
     const rb = allocRing(2, 1 << 14, shared);
     const bus = new GainNode(engine.ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
     const cap = new AudioWorkletNode(engine.ctx, 'jam-input', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: {} });
     cap.port.postMessage({ tap: rb });
     bus.connect(cap).connect(engine.sink);
-    const sender = new CodecSender(engine, { ring: new Ring(rb), shared, port: cap.port }, FEED_CODEC, this.encodeRate, (x) => this.toShared(x));
-    sender.start();
+    const sender = this.newSender(rb, shared, cap.port, FEED_CODEC);
     this.feed = { bus, cap, sender };
     for (const [id, strip] of this.strips) if (this.linkRel.get(id) === 'mesh' && this.remotes.value.get(id)?.peer.role !== 'spectator') strip.input.connect(bus);
   }
@@ -551,6 +566,9 @@ export class JamSession {
     this.unwatch = null;
     this.codecSender?.close();
     this.codecSender = null;
+    this.codecHost?.close();
+    this.codecHost = null;
+    this.fanout = new PacketFanout();
     this.trackSender?.close();
     this.trackSender = null;
     this.metronome?.dispose();

@@ -5,11 +5,12 @@
 // Costs: per-packet overhead (16 B header + SCTP/DTLS/UDP/IP ≈ 80–100 B) is large at 400 pkt/s; SCTP
 // congestion control is generic, not media-aware; and no in-band FEC decode is exposed by WebCodecs,
 // so loss is concealed in the playout worklet.
-import type { AudioEngine, PlayoutHandle } from '../audio/engine.ts';
+import type { AudioEngine } from '../audio/engine.ts';
 import { defaultJitterConfig, type JitterConfig } from '../audio/jitter.ts';
 import { RB_SEQ, type Ring } from '../audio/ring.ts';
 import { StreamResampler } from '../audio/resample.ts';
 import { PS_BUFFERED, PS_TARGET, PS_UNDERRUNS, PS_DRIFT_PPM, PS_CONCEALED, PS_LOW } from '../audio/worklets/meter-math.ts';
+import type { JitterConfig as PlayoutConfig } from '../audio/jitter.ts';
 import { packPacket, packRed, unpackHeader, splitPayload, FLAG_ECHO_REQ, FLAG_ECHO_REPLY, HEADER_BYTES } from './packet.ts';
 import { InterarrivalJitter, DelayWindow } from './seqstats.ts';
 import { ReorderBuffer } from './reorder.ts';
@@ -52,7 +53,46 @@ export async function codecSupport(cfg: CodecConfig, ctxRate: number): Promise<C
   return { encode: encodeRate > 0, decode, encodeRate };
 }
 
-export interface CaptureTap { ring: Ring; shared: boolean; port: MessagePort }
+export interface CaptureTap { ring: Ring; shared: boolean; port?: MessagePort }
+
+/** Where decoded audio goes: a jitter-buffered playout node, made on the page's audio thread. */
+export interface PlayoutLike {
+  /** Layout: see PS_* in worklets/meter-math.ts */
+  stats: Float32Array;
+  write(planes: Float32Array[], frames: number): void;
+  writeSilence(frames: number): void;
+  setTarget(frames: number, adaptive?: boolean): void;
+  close(): void;
+}
+export interface PlayoutHost { sampleRate: number; renderQuantum: number; create(cfg: PlayoutConfig): PlayoutLike }
+
+/** Playout nodes made directly on the page, connected to `out`. */
+export function pagePlayoutHost(engine: AudioEngine, out: AudioNode): PlayoutHost {
+  return {
+    sampleRate: engine.ctx.sampleRate,
+    renderQuantum: engine.info().renderQuantumSize,
+    create: (cfg) => { const h = engine.createPlayout(cfg); h.node.connect(out); return h; },
+  };
+}
+
+/** What a page-side link needs from a receiver, wherever it runs. */
+export interface ReceiverLike {
+  lastPacketAt: number;
+  stats(): CodecReceiverStats;
+  /** Packets received and lost on the wire (before redundancy recovery), cumulative. */
+  lossCounts(): { received: number; rawLoss: number };
+  close(): void;
+}
+
+/** What the page needs from an encoder, wherever it runs. */
+export interface SenderLike {
+  addChannel(dc: RTCDataChannel, red?: boolean): void;
+  removeChannel(dc: RTCDataChannel): void;
+  reportLoss?(pct: number): void;
+  setRedundancy(mode: 'auto' | 'on' | 'off'): void;
+  setTestDropRate(rate: number): void;
+  close(): void;
+}
 
 export interface CodecSenderStats { packets: number; bytes: number; dropped: number; encodeQueue: number; lastPacketBytes: number; redundant: boolean }
 
@@ -61,7 +101,7 @@ export const RED_ON_LOSS_PCT = 0.5;
 export const RED_HOLD_MS = 20_000;
 
 /** Encodes one capture tap once and fans packets out to every registered DataChannel. */
-export class CodecSender {
+export class CodecSender implements SenderLike {
   readonly stats: CodecSenderStats = { packets: 0, bytes: 0, dropped: 0, encodeQueue: 0, lastPacketBytes: 0, redundant: false };
   private readonly channels = new Set<RTCDataChannel>();
   /** Channels whose receiver understands redundant packets (older clients get plain ones). */
@@ -94,10 +134,10 @@ export class CodecSender {
    * @param toShared maps performance.now() ms → shared clock ms (server-synchronised) for capture stamps.
    * @param flags packet flags (FLAG_ECHO_REQ for the echo test sender).
    */
-  constructor(engine: AudioEngine, tap: CaptureTap, cfg: CodecConfig, encodeRate: number, toShared: (p: number) => number, flags = 0) {
+  constructor(sampleRate: number, tap: CaptureTap, cfg: CodecConfig, encodeRate: number, toShared: (p: number) => number, flags = 0) {
     this.cfg = cfg;
     this.tap = tap;
-    this.sr = engine.ctx.sampleRate;
+    this.sr = sampleRate;
     this.encRate = encodeRate;
     this.flags = flags;
     this.toShared = toShared;
@@ -112,6 +152,9 @@ export class CodecSender {
   removeChannel(dc: RTCDataChannel) { this.channels.delete(dc); this.redOk.delete(dc); }
 
   /** A listener's raw packet loss over the last few seconds (%). */
+  setRedundancy(mode: 'auto' | 'on' | 'off') { this.redundancy = mode; }
+  setTestDropRate(rate: number) { this.testDropRate = Math.min(0.5, Math.max(0, rate)); }
+
   reportLoss(pct: number) {
     if (pct > RED_ON_LOSS_PCT) this.redUntil = performance.now() + RED_HOLD_MS;
   }
@@ -138,7 +181,7 @@ export class CodecSender {
         }
       };
       loop();
-    } else {
+    } else if (port) {
       // Fallback: worklet posts each processed block (works without cross-origin isolation).
       this.pcmHandler = (e: MessageEvent) => { const pcm = e.data?.pcm as Float32Array[] | undefined; if (pcm && this.running) this.feed(pcm, pcm[0].length); };
       port.addEventListener('message', this.pcmHandler);
@@ -148,7 +191,7 @@ export class CodecSender {
 
   stop() {
     this.running = false;
-    if (this.pcmHandler) this.tap.port.removeEventListener('message', this.pcmHandler);
+    if (this.pcmHandler) this.tap.port?.removeEventListener('message', this.pcmHandler);
     this.pcmHandler = null;
   }
 
@@ -223,9 +266,7 @@ export interface CodecReceiverStats {
 }
 
 /** One remote musician: DataChannel packets → reorder → AudioDecoder → jitter-buffered playout node. */
-export class CodecReceiver {
-  /** Connect this to the channel strip. */
-  readonly output: GainNode;
+export class CodecReceiver implements ReceiverLike {
   readonly reorder: ReorderBuffer<{ data: Uint8Array; frames: number }>;
   readonly jitter = new InterarrivalJitter();
   readonly delay = new DelayWindow(400);
@@ -233,10 +274,10 @@ export class CodecReceiver {
   decodeErrors = 0;
   private decoder: AudioDecoder | null = null;
   private decChannels = 0;
-  private playout: PlayoutHandle | null = null;
+  private playout: PlayoutLike | null = null;
   private packetFrames = 0;
   private ts = 0;
-  private readonly engine: AudioEngine;
+  private readonly host: PlayoutHost;
   private readonly sr: number;
   private resampler: StreamResampler | null = null;
   private planes: Float32Array[] = [new Float32Array(2048), new Float32Array(2048)];
@@ -250,12 +291,11 @@ export class CodecReceiver {
   private readonly jitterOverrides: Partial<JitterConfig>;
   private readonly toShared: (p: number) => number;
 
-  constructor(engine: AudioEngine, toShared: (p: number) => number, jitter: Partial<JitterConfig> = {}) {
-    this.engine = engine;
-    this.sr = engine.ctx.sampleRate;
+  constructor(host: PlayoutHost, toShared: (p: number) => number, jitter: Partial<JitterConfig> = {}) {
+    this.host = host;
+    this.sr = host.sampleRate;
     this.toShared = toShared;
     this.jitterOverrides = jitter;
-    this.output = new GainNode(engine.ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
     if (this.sr !== OPUS_RATE) this.resampler = new StreamResampler(OPUS_RATE, this.sr, 2);
     this.reorder = new ReorderBuffer({
       decode: (_seq, p) => this.decode(p.data, p.frames),
@@ -311,9 +351,8 @@ export class CodecReceiver {
       this.playout?.close();
       this.packetFrames = pf;
       this.frameMs = (frames / OPUS_RATE) * 1000;
-      const cfg = { ...defaultJitterConfig(this.sr, pf, this.engine.info().renderQuantumSize), ...this.jitterOverrides };
-      this.playout = this.engine.createPlayout(cfg);
-      this.playout.node.connect(this.output);
+      const cfg = { ...defaultJitterConfig(this.sr, pf, this.host.renderQuantum), ...this.jitterOverrides };
+      this.playout = this.host.create(cfg);
     }
   }
 
@@ -351,6 +390,8 @@ export class CodecReceiver {
     }
   }
 
+  lossCounts() { return { received: this.reorder.received, rawLoss: this.reorder.rawLossCount() }; }
+
   setTargetMs(ms: number, adaptive = true) { this.playout?.setTarget(Math.round((ms * this.sr) / 1000), adaptive); }
 
   stats(): CodecReceiverStats {
@@ -379,7 +420,6 @@ export class CodecReceiver {
     clearTimeout(this.gapTimer);
     try { this.decoder?.close(); } catch { /* closed */ }
     this.playout?.close();
-    this.output.disconnect();
   }
 }
 

@@ -8,7 +8,8 @@ import type { SignalData, TransportKind } from '@jam/protocol';
 import type { AudioEngine } from '../audio/engine.ts';
 import { mungeOpus, MUSIC_OPUS, type OpusParams } from './sdp.ts';
 import { attachRemoteTrack, configureAudioSender, minimiseReceiverDelay, type TrackSender } from './transport-track.ts';
-import { CodecReceiver, reflectEcho } from './transport-codec.ts';
+import { CodecReceiver, pagePlayoutHost, reflectEcho, type ReceiverLike } from './transport-codec.ts';
+import type { CodecWorkerHost } from './codec-host.ts';
 import type { JitterConfig } from '../audio/jitter.ts';
 import { pollPcStats, type LinkStats } from './stats.ts';
 
@@ -32,6 +33,8 @@ export interface PeerLinkOptions {
   noTrack?: boolean;
   /** Called with every packet received on the audio channel (listeners forward these down the tree). */
   onAudioPacket?: (buf: ArrayBuffer) => void;
+  /** Run the audio channel in this worker instead (then forwarding goes to the worker's own fanout). */
+  codecHost?: CodecWorkerHost | null;
   /** Does this browser decode WebCodecs Opus? */
   canDecodeCodec: boolean;
   opus?: OpusParams;
@@ -62,7 +65,9 @@ export class PeerLink {
   readonly pc: RTCPeerConnection;
   /** Sum of both receive paths → connect to this musician's channel strip. */
   readonly output: GainNode;
-  readonly codecRx: CodecReceiver;
+  codecRx: ReceiverLike;
+  private readonly codecOut: GainNode;
+  private localRx: CodecReceiver | null = null;
   state: LinkState = 'new';
   sendTransport: TransportKind = 'track';
   remoteCaps: Caps | null = null;
@@ -90,8 +95,10 @@ export class PeerLink {
     this.opus = o.opus ?? MUSIC_OPUS;
     const ctx = o.engine.ctx;
     this.output = new GainNode(ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
-    this.codecRx = new CodecReceiver(o.engine, o.toShared, o.jitter);
-    this.codecRx.output.connect(this.output);
+    this.codecOut = new GainNode(ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
+    this.codecOut.connect(this.output);
+    this.localRx = new CodecReceiver(pagePlayoutHost(o.engine, this.codecOut), o.toShared, o.jitter);
+    this.codecRx = this.localRx;
     this.pc = new RTCPeerConnection({
       iceServers: o.iceServers,
       iceTransportPolicy: o.relayOnly ? 'relay' : 'all',
@@ -165,10 +172,17 @@ export class PeerLink {
       this.echoDc = pc.createDataChannel('echo', { ...unreliable, id: 1 });
       this.ctlDc = pc.createDataChannel('ctl', { ordered: true, negotiated: true, id: 2 });
       for (const dc of [this.audioDc, this.echoDc, this.ctlDc]) dc.binaryType = 'arraybuffer';
-      this.audioDc.onmessage = (e) => {
-        this.o.onAudioPacket?.(e.data as ArrayBuffer); // forward first: decoding may transfer the buffer
-        this.codecRx.handlePacket(e.data as ArrayBuffer);
-      };
+      if (this.o.codecHost) {
+        // Hand the channel to the codec worker now: browsers only allow it before the channel is used.
+        this.localRx?.close();
+        this.localRx = null;
+        this.codecRx = this.o.codecHost.attach(this.audioDc, { receive: true, forward: !!this.o.onAudioPacket, out: this.codecOut, jitter: this.o.jitter });
+      } else {
+        this.audioDc.onmessage = (e) => {
+          this.o.onAudioPacket?.(e.data as ArrayBuffer); // forward first: decoding may transfer the buffer
+          this.localRx?.handlePacket(e.data as ArrayBuffer);
+        };
+      }
       this.echoDc.onmessage = (e) => {
         const buf = e.data as ArrayBuffer;
         if (this.o.echoResponder && reflectEcho(buf, this.echoDc!)) return;
@@ -256,8 +270,7 @@ export class PeerLink {
 
   /** Tell the sender how many of its packets the network lost lately (before redundancy recovery). */
   private reportLoss() {
-    const r = this.codecRx.reorder;
-    const got = r.received, lost = r.rawLossCount(); // each sent packet is either received or lost on the wire
+    const { received: got, rawLoss: lost } = this.codecRx.lossCounts(); // each sent packet is either received or lost on the wire
     const dGot = got - this.lossPrev.got, dLost = lost - this.lossPrev.lost;
     this.lossPrev = { got, lost };
     if (dGot + dLost <= 0 || this.ctlDc?.readyState !== 'open') return;
@@ -294,6 +307,7 @@ export class PeerLink {
     if (this.audioDc) this.o.codecSender?.removeChannel(this.audioDc);
     this.remoteTrack?.dispose();
     this.codecRx.close();
+    this.codecOut.disconnect();
     this.output.disconnect();
     this.pc.close();
   }

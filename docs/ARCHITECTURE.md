@@ -84,6 +84,13 @@ recorder:         jam-rec per lane (you, each remote strip input, master), all s
 
 - **Encode once.** Transport B encodes one Opus stream and fans packets out to every peer's channel.
   Transport A uses one shared track, but WebRTC runs one encoder per `RTCPeerConnection`.
+- **Off the main thread.** Where the page is cross-origin isolated and the browser can transfer an
+  `RTCDataChannel` to a worker, Transport B runs in `net/codec-worker.ts`: the audio channels move there the
+  moment they are created, encoders read the capture rings and decoders write the playout rings directly
+  (shared memory), and listener relays forward packets there too. Only playout nodes and the control
+  channel stay on the page. `e2e/jank.e2e.mjs`: a page busy 20 / 40 ms in every 100 ms grew the receive
+  buffer by 20 / 55 ms on the main-thread path and by 6 / 12 ms with the worker. `?mainthread` forces the
+  old path.
 - **Personal mix only.** Faders, pans, mute/solo affect only the local graph. Other musicians always
   receive your post-gain, pre-monitor signal.
 - **Device changes.** `devicechange` refreshes lists (debounced); a track `ended` event shows a
