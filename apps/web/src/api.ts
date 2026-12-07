@@ -55,7 +55,17 @@ export const api = {
   createRoom: (b: CreateRoomRequest) => req<CreateRoomResponse>('POST', '/api/rooms', b),
   joinRoom: (id: string, b: JoinRoomRequest) => req<JoinRoomResponse>('POST', `/api/rooms/${encodeURIComponent(id)}/join`, b),
   resolveInvite: (code: string) => req<{ room: RoomSummary }>('GET', '/api/invites/' + encodeURIComponent(code)),
-  ice: () => req<IceConfigResponse>('GET', '/api/ice'),
+  /** ICE servers (STUN + short-lived TURN credentials). Kept for half their lifetime so rejoining skips a request. */
+  ice: async (): Promise<IceConfigResponse> => {
+    const KEY = 'jam.ice.v1';
+    try {
+      const hit = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as { until: number; res: IceConfigResponse } | null;
+      if (hit && hit.until > Date.now()) return hit.res;
+    } catch { /* ignore */ }
+    const res = await req<IceConfigResponse>('GET', '/api/ice');
+    try { sessionStorage.setItem(KEY, JSON.stringify({ until: Date.now() + (res.ttl * 1000) / 2, res })); } catch { /* storage full or blocked */ }
+    return res;
+  },
 
   radar: () => req<{ matches: RadarMatch[] }>('GET', '/api/radar'),
   friends: () => req<{ friends: FriendEntry[] }>('GET', '/api/friends'),

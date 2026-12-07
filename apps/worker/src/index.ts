@@ -44,13 +44,19 @@ router.authed('GET', '/api/ice', async (ctx) => {
         method: 'POST',
         headers: { authorization: `Bearer ${cfg.cfTurnToken}`, 'content-type': 'application/json' },
         body: JSON.stringify({ ttl: cfg.turnTtl }),
+        // Never hold up a join: without TURN, direct connections still work for most people.
+        signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) throw new Error('status ' + res.status);
       const body = (await res.json()) as { iceServers?: RTCIceServerLike[] | RTCIceServerLike };
       const list = Array.isArray(body.iceServers) ? body.iceServers : body.iceServers ? [body.iceServers] : [];
       for (const s of list) {
         if (s && (typeof s.urls === 'string' || Array.isArray(s.urls))) {
-          iceServers.push({ urls: s.urls, ...(s.username ? { username: s.username } : {}), ...(s.credential ? { credential: s.credential } : {}) });
+          // Port 53 (alternate) is blocked by browsers and only causes ICE timeouts: drop it.
+          const urls = (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => typeof u === 'string' && !/:53(\?|$)/.test(u));
+          // Our own STUN list already covers stun: entries.
+          if (!s.username && iceServers.length) continue;
+          if (urls.length) iceServers.push({ urls, ...(s.username ? { username: s.username } : {}), ...(s.credential ? { credential: s.credential } : {}) });
         }
       }
     } catch (e) {

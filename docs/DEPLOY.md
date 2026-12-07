@@ -85,7 +85,7 @@ About 10–20 % of users sit behind NATs that need a relay. Pick one:
 | `PBKDF2_ITERATIONS` | var | `100000` | Password hashing cost (Workers' maximum is 100000). See plan limits below. |
 | `STUN_URLS` | var | `stun:stun.l.google.com:19302` | Comma-separated STUN servers. |
 | `TURN_URLS` / `TURN_SECRET` | var / secret | empty | coturn REST credentials. |
-| `CF_TURN_KEY_ID` / `CF_TURN_KEY_API_TOKEN` | secrets | empty | Cloudflare Realtime TURN. |
+| `CF_TURN_KEY_ID` / `CF_TURN_KEY_API_TOKEN` (or `TURN_KEY_ID` / `TURN_KEY_API_TOKEN`) | secrets | empty | Cloudflare Realtime TURN. Credentials are minted per `/api/ice` call (3 s timeout, STUN-only if it fails), port-53 URLs are dropped, and browsers reuse them for half their lifetime. |
 | `TRUST_PROXY` | var | off | Only if another proxy sits in front of Cloudflare: use the right-most `X-Forwarded-For` instead of `CF-Connecting-IP`. |
 | `LOG` | var | on | `0` disables the JSON request/room logs (Workers Logs are enabled via `observability`). |
 

@@ -27,6 +27,9 @@ export interface Env {
   /** Cloudflare Realtime TURN key (id is a var or secret, token is a secret). */
   CF_TURN_KEY_ID?: string;
   CF_TURN_KEY_API_TOKEN?: string;
+  /** Same as CF_TURN_KEY_ID / CF_TURN_KEY_API_TOKEN, under the names Cloudflare's TURN docs use. */
+  TURN_KEY_ID?: string;
+  TURN_KEY_API_TOKEN?: string;
   PBKDF2_ITERATIONS?: string;
   /** Overrides used by tests (all optional). */
   TICKET_TTL_MS?: string;
@@ -95,8 +98,8 @@ export function config(env: Env): Config {
     stunUrls: list(env.STUN_URLS, ['stun:stun.l.google.com:19302']),
     turnUrls: list(env.TURN_URLS, []),
     turnSecret: env.TURN_SECRET || null,
-    cfTurnKeyId: env.CF_TURN_KEY_ID || null,
-    cfTurnToken: env.CF_TURN_KEY_API_TOKEN || null,
+    cfTurnKeyId: env.CF_TURN_KEY_ID || env.TURN_KEY_ID || null,
+    cfTurnToken: env.CF_TURN_KEY_API_TOKEN || env.TURN_KEY_API_TOKEN || null,
     turnTtl: 6 * 3600,
     pbkdf2Iterations: num(env.PBKDF2_ITERATIONS, PBKDF2_MAX, 1000, PBKDF2_MAX),
     ticketTtlMs: num(env.TICKET_TTL_MS, 60_000, 1, 3600_000),
