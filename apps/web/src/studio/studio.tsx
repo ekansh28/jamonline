@@ -193,6 +193,7 @@ function LiveStudio({ s }: { s: JamSession }) {
   }, [s.lastTake.value]);
 
   const someoneRecording = room.recording.active && !s.recordingLocal.value;
+  const optedOut = remotes.filter((r) => r.peer.noRecord && r.peer.role !== 'spectator').map((r) => r.peer.name);
   const recorderName = room.recording.by ? (remotes.find((r) => r.peer.id === room.recording.by)?.peer.name ?? 'Someone') : null;
 
   return (
@@ -205,7 +206,8 @@ function LiveStudio({ s }: { s: JamSession }) {
       <main id="main" class="studio-work" tabIndex={-1} aria-labelledby="studio-title">
         <h1 id="studio-title" class="sr-only">{s.summary.value?.name ?? 'Studio'}, {MODE_INFO[room.mode].label}</h1>
         {s.status.value === 'reconnecting' && <div class="studio-banner warn" role="status"><Icon name="refresh" size={16} /> Lost the connection to the room server. Audio between musicians may keep going; reconnecting…</div>}
-        {someoneRecording && <div class="studio-banner rec" role="status"><span class="rec-dot" aria-hidden="true" /> {recorderName} is recording this session on their device.</div>}
+        {someoneRecording && <div class="studio-banner rec" role="status"><span class="rec-dot" aria-hidden="true" /> {recorderName} is recording this session on their device.{s.self.value?.noRecord ? ' You asked not to be recorded, so you are left out.' : ' You can tick "Don\'t record me" on your card.'}</div>}
+        {s.recordingLocal.value && optedOut.length > 0 && <div class="studio-banner" role="status"><Icon name="info" size={16} /> {optedOut.join(', ')} asked not to be recorded and {optedOut.length === 1 ? 'is' : 'are'} left out of your recording.</div>}
         {s.inputLost.value && <div class="studio-banner danger" role="alert"><Icon name="alert" size={16} /> Your audio input disconnected. <Button size="sm" variant="secondary" onClick={() => s.reopenInput().catch((e) => toast.error(errorMessage(e)))}>Reconnect input</Button></div>}
         <CountIn s={s} />
         {room.mode === 'interval' && <IntervalView s={s} />}

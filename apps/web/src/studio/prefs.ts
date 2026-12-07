@@ -20,13 +20,15 @@ export interface AudioPrefs {
   frameUs: 2500 | 5000 | 10000;
   bitrateKbps: number;
   metronomeDb: number;
+  /** Ask others not to record me (sent to the room on join). */
+  noRecord: boolean;
   setupDone: boolean;
 }
 
 export const DEFAULT_PREFS: AudioPrefs = {
   instrument: null, inputId: 'default', outputId: 'default', channels: 1, routing: 'mono-left', gainDb: 0,
   sampleRate: 0, renderSize: 128, monitor: false, monitorDb: -6, transport: 'auto', frameUs: 5000,
-  bitrateKbps: 160, metronomeDb: -10, setupDone: false,
+  bitrateKbps: 160, metronomeDb: -10, noRecord: false, setupDone: false,
 };
 
 const KEY = 'jam.audio.v1';

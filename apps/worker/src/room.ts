@@ -576,6 +576,7 @@ export class Room extends DurableObject<Env> {
         let changed = false;
         if (msg.ready !== undefined) { if (typeof msg.ready !== 'boolean') throw new MsgError('bad_message', 'ready must be boolean'); me.ready = msg.ready; changed = true; }
         if (msg.muted !== undefined) { if (typeof msg.muted !== 'boolean') throw new MsgError('bad_message', 'muted must be boolean'); me.muted = msg.muted; changed = true; }
+        if (msg.noRecord !== undefined) { if (typeof msg.noRecord !== 'boolean') throw new MsgError('bad_message', 'noRecord must be boolean'); me.noRecord = msg.noRecord; changed = true; }
         if (msg.instrument !== undefined) {
           if (msg.instrument !== null && !(INSTRUMENTS as readonly unknown[]).includes(msg.instrument)) throw new MsgError('bad_message', 'Unknown instrument');
           me.instrument = msg.instrument as Peer['instrument'];

@@ -101,8 +101,15 @@ function StageCard({ s, peer, info, you }: { s: JamSession; peer: Peer; info?: R
         {peer.role === 'mod' && <Badge>Moderator</Badge>}
         {peer.muted && <Badge tone="warn" icon="mute">Muted</Badge>}
         {peer.ready && <Badge tone="ok" dot>Ready</Badge>}
+        {peer.noRecord && <Badge icon="record">{you ? 'You asked not to be recorded' : 'Not recorded'}</Badge>}
         {you && m.clip.value && <Badge tone="danger" icon="alert">Too loud: lower your input gain</Badge>}
       </div>
+      {you && (
+        <label class="stage-optout">
+          <input type="checkbox" checked={!!peer.noRecord} onChange={(e) => s.setNoRecord((e.target as HTMLInputElement).checked)} />
+          Don't record me
+        </label>
+      )}
       <p class="stage-status">
         {!viaTree && info?.link === 'connected' && <LatencyBadge ms={info.estLatencyMs} label={`Delay from ${peer.name}`} />}
         <span class="card-route">{status}</span>

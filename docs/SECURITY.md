@@ -40,8 +40,9 @@ peer-to-peer media plane. Status markers: ✅ implemented and tested, 🟡 parti
 ## 3. Open items (ordered)
 
 1. UI toggle for **relay-only mode** ("hide my IP from other musicians"), with the latency cost shown.
-2. **Recording consent**: per-participant "don't record me" preference honoured by the recorder (stems
-   for opted-out peers are not captured) and shown in the banner.
+2. ~~**Recording consent**~~ Done: "Don't record me" on your card. Honoured by the recorder of every
+   up-to-date client (no stem, not in the Mix, silenced if set mid-take) and shown in the banners. It is a
+   courtesy enforced by the app, not a guarantee: anyone can record their own speakers.
 3. **Moderator/admin tooling**: report queue, account suspension, room takedown.
 4. Disposable-name filtering.
 5. Durable, cross-location rate limits for auth on the Worker (DO-backed counter for login).

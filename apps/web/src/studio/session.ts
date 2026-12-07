@@ -269,7 +269,7 @@ export class JamSession {
         for (const id of [...this.remotes.value.keys()]) if (!ids.has(id)) this.dropPeer(id);
         for (const p of m.peers) this.upsertPeer(p, false);
         this.reconcileLinks();
-        this.send({ t: 'state', instrument: this.prefs.instrument, muted: false });
+        this.send({ t: 'state', instrument: this.prefs.instrument, muted: false, noRecord: this.prefs.noRecord });
         this.applyMetronome();
         break;
       }
@@ -282,6 +282,7 @@ export class JamSession {
           break;
         }
         this.upsertPeer(m.peer);
+        if (m.peer.noRecord) this.recGates.get(m.peer.id)?.gain.setValueAtTime(0, this.engine?.ctx.currentTime ?? 0);
         break;
       }
       case 'peer-leave': this.dropPeer(m.peerId); this.reconcileLinks(); break;
@@ -504,6 +505,8 @@ export class JamSession {
   }
 
   private quietTimer: ReturnType<typeof setTimeout> | undefined;
+  private recNodes: AudioNode[] = [];
+  private readonly recGates = new Map<string, GainNode>();
 
   private applyMetronome() {
     const room = this.room.value;
@@ -562,21 +565,40 @@ export class JamSession {
   startRecording() {
     if (!this.engine || this.recordingLocal.value) return;
     this.recorder ??= new SessionRecorder(this.engine);
+    const ctx = this.engine.ctx;
     const lanes: [string, AudioNode][] = [];
-    if (this.input) lanes.push([this.self.value?.name ?? 'Me', this.input.node]);
-    for (const [id, strip] of this.strips) lanes.push([this.remotes.value.get(id)?.peer.name ?? id, strip.input]);
-    lanes.push(['Mix', this.engine.master]);
+    // The Mix lane sums the recorded lanes at unity, so people who asked not to be recorded are not in it either.
+    const mix = new GainNode(ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
+    const gate = (src: AudioNode) => { const g = new GainNode(ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' }); src.connect(g); g.connect(mix); return g; };
+    this.recNodes = [mix];
+    if (this.input) { const g = gate(this.input.node); this.recNodes.push(g); lanes.push([this.self.value?.name ?? 'Me', g]); }
+    for (const [id, strip] of this.strips) {
+      const peer = this.remotes.value.get(id)?.peer;
+      if (!peer || peer.noRecord || peer.role === 'spectator') continue;
+      const g = gate(strip.input);
+      this.recNodes.push(g);
+      this.recGates.set(id, g); // silenced if they opt out during the take
+      lanes.push([peer.name, g]);
+    }
+    lanes.push(['Mix', mix]);
     this.recorder.start(lanes);
     this.recordingLocal.value = true;
     this.send({ t: 'rec', active: true }); // everyone gets a visible recording notice
   }
   addMarker(label: string) { this.recorder?.marker(label); }
+  /** Ask everyone's recorders to leave you out (remembered on this device). */
+  setNoRecord(on: boolean) { this.prefs = savePrefs({ noRecord: on }); this.send({ t: 'state', noRecord: on }); }
   async stopRecording() {
     if (!this.recorder || !this.recordingLocal.value) return;
     this.recordingLocal.value = false;
     this.send({ t: 'rec', active: false });
     try { this.lastTake.value = await this.recorder.stop(this.summary.value?.name ?? 'Session'); }
     catch (e) { console.error('[rec] save failed', e); this.error.value = 'Recording could not be saved: ' + ((e as Error).message ?? e); }
+    finally {
+      for (const n of this.recNodes) n.disconnect();
+      this.recNodes = [];
+      this.recGates.clear();
+    }
   }
 
   async leave() {

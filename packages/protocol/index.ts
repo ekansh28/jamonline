@@ -103,6 +103,8 @@ export interface Peer {
   color: string;       // hex accent for channel strip
   ready: boolean;
   muted: boolean;      // self-muted (send side)
+  /** Asked not to be recorded: other musicians' recorders leave this person out. */
+  noRecord?: boolean;
   /** Listeners only. Where this listener's audio comes from:
    *  null = straight from the musicians (the mix node, or a listener that cannot join the tree);
    *  a peer id = forwarded by that listener (broadcast tree). Absent for musicians. */
@@ -129,7 +131,7 @@ export interface RoomState {
 export type ClientMsg =
   | { t: 'signal'; to: string; data: SignalData }
   | { t: 'chat'; text: string }
-  | { t: 'state'; ready?: boolean; muted?: boolean; instrument?: Instrument | null }
+  | { t: 'state'; ready?: boolean; muted?: boolean; instrument?: Instrument | null; noRecord?: boolean }
   | { t: 'room'; bpm?: number; timeSig?: [number, number]; locked?: boolean; intervalBars?: number }
   | { t: 'metro'; running: boolean; startAt?: number; countIn?: number; clickAfter?: boolean }
   | { t: 'rec'; active: boolean }
