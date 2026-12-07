@@ -153,7 +153,17 @@ export function roomRoutes(r: Router) {
     if (b.password !== undefined && b.password !== null && (typeof b.password !== 'string' || b.password.length > ROOM_PASSWORD.max)) v.bad('password must be a string');
     if (b.invite !== undefined && b.invite !== null && (typeof b.invite !== 'string' || b.invite.length > 64)) v.bad('invite must be a string');
     if (b.asSpectator !== undefined) v.bool(b.asSpectator, 'asSpectator');
-    const row = await getRoom(new Db(ctx.env.DB), ctx.params.id);
+    // Every check the join needs, in ONE Store round trip (each call is a full trip to the Store object,
+    // which can sit on another continent). See bench/wan-probe.mjs.
+    const db = new Db(ctx.env.DB);
+    const day = new Date().toISOString().slice(0, 10);
+    const [roomRes, retRes, liveRes, usedRes] = await db.batch([
+      db.prep(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, ctx.params.id),
+      db.prep('SELECT 1 AS x FROM history WHERE user_id = ? AND room_id = ? AND left_at IS NULL', user.id, ctx.params.id),
+      db.prep('SELECT COALESCE(SUM(occupancy), 0) AS n FROM rooms WHERE occupancy > 0'),
+      db.prep('SELECT joins FROM usage_daily WHERE day = ?', day),
+    ]);
+    const row = roomRes.results[0] as RoomRow | undefined;
     if (!row) throw new HttpError(404, 'not_found', 'Room not found');
 
     // Access (password / invite-only). Users already in the room or holding a host/mod reconnect
@@ -170,22 +180,20 @@ export function roomRoutes(r: Router) {
     }
     // Capacity guard: refuse new people cleanly before the service (or the Cloudflare plan's daily
     // allowance) is overloaded. People already in this room can always reconnect.
-    const db = new Db(ctx.env.DB);
-    const day = new Date().toISOString().slice(0, 10);
     const { maxLivePeople, dailyJoinLimit } = ctx.cfg;
     const guard = maxLivePeople > 0 || dailyJoinLimit > 0;
-    const returning = guard && !!(await db.get('SELECT 1 AS x FROM history WHERE user_id = ? AND room_id = ? AND left_at IS NULL', user.id, row.id));
+    const returning = guard && retRes.results.length > 0;
     if (guard && !returning) {
       if (maxLivePeople > 0) {
-        const live = (await db.get<{ n: number }>('SELECT COALESCE(SUM(occupancy), 0) AS n FROM rooms WHERE occupancy > 0'))?.n ?? 0;
+        const live = (liveRes.results[0] as { n: number } | undefined)?.n ?? 0;
         if (live >= maxLivePeople) throw new HttpError(503, 'service_full', 'Jamonline is full right now. Try again in a few minutes.');
       }
       if (dailyJoinLimit > 0) {
-        const used = (await db.get<{ joins: number }>('SELECT joins FROM usage_daily WHERE day = ?', day))?.joins ?? 0;
+        const used = (usedRes.results[0] as { joins: number } | undefined)?.joins ?? 0;
         if (used >= dailyJoinLimit) throw new HttpError(503, 'daily_limit', "Jamonline has reached today's free usage limit. Try again after midnight UTC.");
       }
     }
-    const admit = await roomStub(ctx.env, row.id).admit({ roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access });
+    const admit = await roomStub(ctx.env, row.id).admit({ roomId: row.id, userId: user.id, asSpectator: b.asSpectator === true, access, room: row });
     if (!admit.ok) throw new HttpError(admit.status, admit.code, admit.message);
     if (dailyJoinLimit > 0 && !returning) {
       ctx.exec.waitUntil(db.run('INSERT INTO usage_daily (day, joins) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET joins = joins + 1', day).catch(() => {}));

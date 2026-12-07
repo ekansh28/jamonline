@@ -41,6 +41,8 @@ export interface AdmitRequest {
   asSpectator: boolean;
   /** password / invite verdict computed by the Worker; null = allowed */
   access: { status: number; code: string; message: string } | null;
+  /** The room's row, already loaded by the Worker, so a fresh room object needs no Store lookup. */
+  room?: RoomRow;
 }
 
 class MsgError extends Error {
@@ -140,9 +142,9 @@ export class Room extends DurableObject<Env> {
   // ---------- persistence ----------
 
   /** Loads the room's D1 row on first use. Returns false if the room does not exist. */
-  private async ensure(roomId: string): Promise<boolean> {
+  private async ensure(roomId: string, known?: RoomRow): Promise<boolean> {
     if (this.meta && this.state) return true;
-    const row = await this.db.get<RoomRow>(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, roomId);
+    const row = known?.id === roomId ? known : await this.db.get<RoomRow>(`SELECT ${ROOM_COLS} FROM rooms WHERE id = ?`, roomId);
     if (!row) return false;
     this.meta = { roomId, capacity: row.capacity };
     this.state = {
@@ -259,7 +261,7 @@ export class Room extends DurableObject<Env> {
   /** Decides whether `userId` may enter and with which role (before a ticket is issued). */
   admit(req: AdmitRequest): Promise<AdmitResult> {
     return this.serial(async () => {
-      if (!(await this.ensure(req.roomId))) return { ok: false, status: 404, code: 'not_found', message: 'Room not found' };
+      if (!(await this.ensure(req.roomId, req.room))) return { ok: false, status: 404, code: 'not_found', message: 'Room not found' };
       if (this.bans.has(req.userId)) return { ok: false, status: 403, code: 'banned', message: 'You were removed from this room' };
       const existing = this.peerByUser(req.userId);
       const reservation = this.validReservation(req.userId);
