@@ -82,7 +82,7 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 | T5.3 | Re-run e2e + perf against the deployed site | QA, Perf | T5.2 | ⬜ | |
 | T5.4 | Let Durable Objects hibernate (quieter signaling) | Perf, BE | T5.1 | ✅ | No stats upload, adaptive clock, runtime keepalive, coalesced listing writes; `capacity.test.ts` |
 | T5.5 | Multi-peer profiling (2–6 peers), decode in Worker if needed | Perf | T1.4 | ⬜ | |
-| T5.6 | FEC/redundancy for transport B | Audio | T1.3 | ⬜ | |
+| T5.6 | FEC/redundancy for transport B | Audio | T1.3 | ✅ | Previous frame piggybacked (FLAG_RED), switched on by receiver loss reports; `e2e/loss.e2e.mjs`: 10% drop heard as 0.9% |
 | T5.7 | Accessibility audit (keyboard, screen reader, contrast) | UX, QA | T2.2 | ✅ | axe-core (WCAG 2.2 AA + best practice): 0 violations on landing, rooms, start, create, lobby, studio 1440/390, dialogs |
 | T5.12 | Listener broadcast tree (rooms up to 60) | Net, BE | T2.1 | ✅ | `feed.test.ts`, `e2e/tree.e2e.mjs`, `e2e/group.e2e.mjs` 16/16 |
 | T5.13 | Studio stage view, labelled controls, phone dock, invite/connection dialogs | FE, UX | T2.2 | ✅ | `e2e/studio.e2e.mjs` 18/18 |
