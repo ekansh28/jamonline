@@ -1,6 +1,7 @@
 // JamSession: owns everything a live room needs (engine, input, signaling, peer links, mixer,
 // metronome, recorder) and exposes coarse reactive state for the UI. High-rate data (meters,
 // per-sample anything) never goes through signals: the UI reads meter views in its own rAF loop.
+import { recallMaster, recallStrip } from './mix-memory.ts';
 import { signal, batch } from '@preact/signals';
 import type { ChatLine, ClientMsg, Peer, RoomState, RoomSummary, ServerMsg, SessionMode } from '@jam/protocol';
 import { LIMITS } from '@jam/protocol';
@@ -124,7 +125,7 @@ export class JamSession {
       if (prefs.outputId !== 'default') await engine.setOutputDevice(prefs.outputId).catch(() => false);
 
       this.mixer = new Mixer(engine);
-      this.mixer.setMasterDb(0);
+      this.mixer.setMasterDb(recallMaster());
       this.metronome = new Metronome(engine);
       this.metronome.out.connect(engine.master);
       this.metronome.setVolume(fromDb(prefs.metronomeDb));
@@ -399,6 +400,8 @@ export class JamSession {
     this.linkRel.set(p.id, rel);
     if (rel === 'child' || rel === 'child-mix') return link; // we only send to children
     const strip = this.mixer!.add(p.id);
+    const kept = recallStrip(p.name);
+    if (kept) { strip.setFaderDb(kept.db); strip.setPan(kept.pan); }
     this.strips.set(p.id, strip);
     if (mode === 'interval' && rel === 'mesh') {
       const d = new DelayNode(engine.ctx, { maxDelayTime: 179 });

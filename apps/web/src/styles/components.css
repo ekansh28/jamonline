@@ -175,11 +175,13 @@
 
   /* ------------------------------------------------------------ Meter */
   .meter {
-    --lvl: 0; position: relative; display: inline-block; overflow: hidden; flex: none;
-    background: var(--level-off); border-radius: var(--r-1);
+    --lvl: 0; position: relative; display: inline-flex; gap: 2px; flex: none;
   }
+  .meter-bar { position: relative; flex: 1; overflow: hidden; background: var(--level-off); border-radius: var(--r-1); }
   .meter-vertical { width: var(--thick); height: 180px; }
-  .meter-horizontal { height: var(--thick); width: 100%; }
+  .meter-vertical.is-stereo { width: calc(var(--thick) * 2 + 2px); }
+  .meter-horizontal { height: var(--thick); width: 100%; flex-direction: column; }
+  .meter-horizontal.is-stereo { height: calc(var(--thick) * 2 + 2px); }
   .meter-fill { position: absolute; inset: 0; }
   .meter-vertical .meter-fill {
     background: linear-gradient(to top, var(--level-ok) 0 calc(var(--hot) * 100%), var(--level-hot) 0 calc(var(--clip) * 100%), var(--level-clip) 0);
@@ -189,10 +191,23 @@
     background: linear-gradient(to right, var(--level-ok) 0 calc(var(--hot) * 100%), var(--level-hot) 0 calc(var(--clip) * 100%), var(--level-clip) 0);
     clip-path: inset(0 calc((1 - var(--lvl)) * 100%) 0 0);
   }
-  .meter-peak { --pk: 0; position: absolute; background: var(--text-1); }
-  .meter-vertical .meter-peak { left: 0; right: 0; height: 2px; bottom: calc(var(--pk) * 100% - 2px); }
-  .meter-horizontal .meter-peak { top: 0; bottom: 0; width: 2px; left: calc(var(--pk) * 100% - 2px); }
-  .meter.is-clip { box-shadow: inset 0 2px 0 var(--level-clip); }
+  /* 0 dBFS mark: only shown when the scale has room above full scale (fader-taper meters). */
+  .meter-vertical::after { content: ""; position: absolute; left: -2px; right: -2px; height: 1px; bottom: calc(var(--zero) * 100%); background: var(--line-3); pointer-events: none; }
+  .meter-horizontal::after { content: none; }
+  .meter-peak { --pk: 0; position: absolute; background: var(--text-1); opacity: 0.9; transition: opacity 0.2s; }
+  .meter-peak.is-hot { background: var(--level-clip); }
+  .meter-vertical .meter-peak { left: 0; right: 0; height: 2px; bottom: calc(var(--pk) * 100% - 1px); }
+  .meter-horizontal .meter-peak { top: 0; bottom: 0; width: 2px; left: calc(var(--pk) * 100% - 1px); }
+  .meter.is-clip .meter-bar { box-shadow: inset 0 2px 0 var(--level-clip); }
+  .meter-horizontal.is-clip .meter-bar { box-shadow: inset -2px 0 0 var(--level-clip); }
+
+  .meter-ticked { display: inline-flex; gap: 3px; height: 100%; }
+  .meter-ticks { position: relative; width: 14px; }
+  .meter-ticks span { position: absolute; left: 0; bottom: calc(var(--p) * 100%); transform: translateY(50%); font: 500 9px/1 var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .meter-ticks span.is-zero { color: var(--text-1); }
+  /* Meter inside a fader: spans exactly the cap's travel, so meter and fader scale line up. */
+  .fader-meter { display: flex; padding: calc(var(--cap-h) / 2) 0; }
+  .fader-meter .meter-vertical { height: 100%; }
 
   /* ------------------------------------------------------------ Tabs */
   .tab-list { display: flex; gap: var(--s-1); overflow-x: auto; scrollbar-width: none; }

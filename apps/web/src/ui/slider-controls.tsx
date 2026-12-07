@@ -94,13 +94,15 @@ export interface FaderProps {
   readout?: boolean;
   disabled?: boolean;
   class?: string;
+  /** A level meter drawn beside the track, sized to the cap's travel so its marks line up with the scale. */
+  meter?: preact.ComponentChildren;
 }
 
 const SCALE_MARKS = [12, 6, 0, -5, -10, -20, -30, -40, -60];
 
 export function Fader({
   value, onInput, onChange, label, min = -60, max = 6, defaultValue = 0, step = 0.5,
-  height = 180, scale = true, readout = true, disabled, class: cls,
+  height = 180, scale = true, readout = true, disabled, class: cls, meter,
 }: FaderProps) {
   const track = useRef<HTMLDivElement>(null);
   const out = useRef<HTMLOutputElement>(null);
@@ -182,6 +184,7 @@ export function Fader({
   return (
     <div class={'fader' + (disabled ? ' is-disabled' : '') + (cls ? ' ' + cls : '')} style={{ '--h': height + 'px' }}>
       <div class="fader-body">
+        {meter && <div class="fader-meter">{meter}</div>}
         {scale && (
           <div class="fader-scale" aria-hidden="true">
             {marks.map((m) => (
@@ -360,53 +363,72 @@ export function PanKnob({ value, onInput, onChange, label, size = 34, readout = 
 // ---------------------------------------------------------------- Meter
 
 export interface MeterProps {
-  /** Current level in dBFS (-Infinity allowed). Write to the signal from requestAnimationFrame. */
+  /** Current level in dBFS (-Infinity allowed). Write to the signal from requestAnimationFrame. With `right`, this is the left channel. */
   db: ReadonlySignal<number>;
+  /** Right channel: draws a second bar (stereo meter). */
+  right?: ReadonlySignal<number>;
   /** Optional peak-hold level in dBFS. */
   peak?: ReadonlySignal<number>;
   /** Bottom of the scale, default -60 dBFS. */
   min?: number;
+  /** Maps dBFS to 0..1 along the meter. Default: linear in dB from `min` to 0. Pass the fader's taper to read against its scale. */
+  map?: (db: number) => number;
   orientation?: 'vertical' | 'horizontal';
   /** Length in px along the meter axis (vertical default 180, horizontal fills width). */
   length?: number;
-  /** Thickness in px, default 6. */
+  /** Thickness in px of each bar, default 6. */
   thickness?: number;
+  /** dBFS values to label beside a vertical meter (for meters that have no fader scale next to them). */
+  ticks?: number[];
   class?: string;
 }
 
 /**
- * Level meter: green below -18 dBFS, amber -18..-6, red above -6, clip lamp at >= -0.1.
+ * Level meter: green below -18 dBFS, amber -18..-6, red above -6, clip mark at >= -0.1.
  * Purely visual (aria-hidden): pair it with a text status (e.g. "Clipping") where it matters.
  */
-export function Meter({ db, peak, min = -60, orientation = 'vertical', length, thickness = 6, class: cls }: MeterProps) {
-  const fill = useRef<HTMLSpanElement>(null);
+export function Meter({ db, right, peak, min = -60, map, orientation = 'vertical', length, thickness = 6, ticks, class: cls }: MeterProps) {
+  const fillL = useRef<HTMLSpanElement>(null);
+  const fillR = useRef<HTMLSpanElement>(null);
   const hold = useRef<HTMLSpanElement>(null);
   const root = useRef<HTMLSpanElement>(null);
-  const toPos = (v: number) => (Number.isFinite(v) ? clamp((v - min) / -min, 0, 1) : 0);
+  const toPos = (v: number) => (!Number.isFinite(v) || v <= min ? 0 : clamp(map ? map(v) : (v - min) / -min, 0, 1));
 
   useEffect(() => {
-    const u1 = db.subscribe((v) => {
-      fill.current?.style.setProperty('--lvl', String(toPos(v)));
-      root.current?.classList.toggle('is-clip', v >= -0.1);
+    let l = -Infinity, r = -Infinity;
+    const clip = () => root.current?.classList.toggle('is-clip', Math.max(l, r) >= -0.1);
+    const u1 = db.subscribe((v) => { l = v; fillL.current?.style.setProperty('--lvl', String(toPos(v))); clip(); });
+    const u2 = right?.subscribe((v) => { r = v; fillR.current?.style.setProperty('--lvl', String(toPos(v))); clip(); });
+    const u3 = peak?.subscribe((v) => {
+      hold.current?.style.setProperty('--pk', String(toPos(v)));
+      hold.current?.classList.toggle('is-hot', v >= -6);
     });
-    const u2 = peak?.subscribe((v) => hold.current?.style.setProperty('--pk', String(toPos(v))));
-    return () => { u1(); u2?.(); };
-  }, [db, peak, min]);
+    return () => { u1(); u2?.(); u3?.(); };
+  }, [db, right, peak, min, map]);
 
-  const hot = toPos(-18), clip = toPos(-6);
   const vertical = orientation === 'vertical';
-  return (
+  const bar = (
     <span
       ref={root}
-      class={'meter meter-' + orientation + (cls ? ' ' + cls : '')}
+      class={'meter meter-' + orientation + (right ? ' is-stereo' : '') + (cls ? ' ' + cls : '')}
       aria-hidden="true"
       style={{
-        '--hot': hot, '--clip': clip, '--thick': thickness + 'px',
+        '--hot': toPos(-18), '--clip': toPos(-6), '--zero': toPos(0), '--thick': thickness + 'px',
         ...(length ? { [vertical ? 'height' : 'width']: length + 'px' } : null),
       }}
     >
-      <span class="meter-fill" ref={fill} />
+      <span class="meter-bar"><span class="meter-fill" ref={fillL} /></span>
+      {right && <span class="meter-bar"><span class="meter-fill" ref={fillR} /></span>}
       {peak && <span class="meter-peak" ref={hold} />}
+    </span>
+  );
+  if (!ticks || !vertical) return bar;
+  return (
+    <span class="meter-ticked" aria-hidden="true">
+      {bar}
+      <span class="meter-ticks">
+        {ticks.map((t) => <span key={t} class={t === 0 ? 'is-zero' : undefined} style={{ '--p': toPos(t) }}>{t === 0 ? '0' : String(-t)}</span>)}
+      </span>
     </span>
   );
 }

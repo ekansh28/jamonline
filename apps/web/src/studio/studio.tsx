@@ -1,7 +1,7 @@
 // Live virtual studio (/r/:id). Lobby → live session. Layout: transport bar, participants,
 // mode workspace, mixer console, collapsible chat. Performance mode hides everything but the essentials.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { useSignal, useComputed } from '@preact/signals';
+import { useSignal } from '@preact/signals';
 import { LIMITS, type RoomSummary } from '@jam/protocol';
 import { api } from '../api.ts';
 import { startWithName } from '../guest.ts';
@@ -11,7 +11,9 @@ import { Button, IconButton } from '../ui/button.tsx';
 import { Icon, type IconName } from '../ui/icons.tsx';
 import { Announcer, announce } from '../ui/announce.tsx';
 import { Badge, LatencyBadge } from '../ui/badge.tsx';
-import { Fader, PanKnob, Meter } from '../ui/slider-controls.tsx';
+import { Fader, PanKnob, Meter, faderPos, formatDb } from '../ui/slider-controls.tsx';
+import { rememberMaster, rememberStrip } from './mix-memory.ts';
+import type { MeterWatch } from './meters.ts';
 import { Field, Input } from '../ui/field.tsx';
 import { Toaster, toast } from '../ui/toast.tsx';
 import { Alert } from '../ui/empty-state.tsx';
@@ -143,6 +145,12 @@ function LiveStudio({ s }: { s: JamSession }) {
   const wide = window.innerWidth >= 1100;
   const chatOpen = useSignal(window.innerWidth > 1280);
   const mixerOpen = useSignal(wide);
+  const mixerEl = useRef<HTMLElement>(null);
+  // On a phone the mixer sits below the stage: bring it into view when it is opened, not just render it off-screen.
+  useEffect(() => mixerOpen.subscribe((open) => {
+    if (!open || window.innerWidth > 760) return;
+    requestAnimationFrame(() => mixerEl.current?.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+  }), []);
   const perf = useSignal(false);
   const muted = useSignal(false);
   const showKeys = useSignal(false);
@@ -216,7 +224,7 @@ function LiveStudio({ s }: { s: JamSession }) {
       </main>
 
       {(mixerOpen.value || perf.value) && (
-        <section class="studio-mixer" aria-labelledby="mixer-title">
+        <section class="studio-mixer" ref={mixerEl} aria-labelledby="mixer-title">
           <div class="mixer-head">
             <h2 id="mixer-title" class="panel-title">Your mix</h2>
             <p class="mixer-note">Only you hear these settings.</p>
@@ -420,12 +428,24 @@ function IntervalView({ s }: { s: JamSession }) {
 }
 
 // ---------------------------------------------------------------------------
-function StripShell(p: { name: string; color?: string; sub?: preact.ComponentChildren; children: preact.ComponentChildren; clip: boolean; class?: string }) {
+/** Meters in the mixer read against the fader scale beside them (0 dBFS sits at the unity mark). */
+const stripMap = (db: number) => faderPos(db, -60, 6);
+
+/** Every strip has the same rows (name, top slot, fader, controls, peak), so faders line up across the console. */
+function StripShell(p: { name: string; color?: string; sub?: preact.ComponentChildren; top?: preact.ComponentChildren; children: preact.ComponentChildren; meter: MeterWatch; class?: string }) {
+  const m = p.meter;
+  const max = m.max.value, clipped = m.clipped.value;
+  const text = clipped ? 'Clip' : Number.isFinite(max) && max > -60 ? formatDb(max) : '–';
   return (
     <div class={'strip' + (p.class ? ' ' + p.class : '')} style={p.color ? { '--strip-color': p.color } : undefined}>
-      <div class="strip-head"><span class="strip-name" title={p.name}>{p.name}</span>{p.sub && <span class="strip-sub">{p.sub}</span>}</div>
+      <div class="strip-head"><span class="strip-name" title={p.name}>{p.name}</span><span class="strip-sub">{p.sub ?? ' '}</span></div>
+      <div class="strip-top">{p.top}</div>
       {p.children}
-      <span class={'clip-lamp' + (p.clip ? ' on' : '')} role="status">{p.clip ? 'Clip' : ''}</span>
+      <button type="button" class={'strip-peak mono' + (clipped ? ' on' : max >= -6 ? ' hot' : '')} onClick={m.reset}
+        title="Loudest peak since you last clicked here. Click to reset."
+        aria-label={`${p.name}: ${clipped ? 'clipped' : 'loudest peak ' + (text === '–' ? 'none yet' : text + ' dB')}. Reset`}>
+        {text}
+      </button>
     </div>
   );
 }
@@ -434,14 +454,15 @@ function SelfStrip({ s }: { s: JamSession }) {
   const prefs = s.prefs;
   const inMeter = useMeter('in', () => s.input?.meter.view ?? null);
   const monOn = useSignal(prefs.monitor);
-  const lvl = useComputed(() => inMeter.db.value);
+  const stereo = prefs.channels === 2;
   return (
-    <StripShell name="Your input" sub={prefs.channels === 2 ? 'stereo' : 'mono'} clip={inMeter.clip.value} class="strip-self">
-      <div class="strip-body">
-        <Meter db={lvl} />
-        <Fader label="Input gain" value={prefs.gainDb} min={-24} max={24} defaultValue={0} onInput={(db) => s.input?.setGainDb(db)} onChange={(db) => { s.prefs = savePrefs({ gainDb: db }); }} />
-      </div>
+    <StripShell name="Your input" sub={stereo ? 'stereo' : 'mono'} meter={inMeter} class="strip-self">
+      {/* Input gain has its own range (±24 dB), so the meter carries its own dBFS scale instead of sharing the fader's. */}
+      <Fader label="Input gain" value={prefs.gainDb} min={-24} max={24} defaultValue={0} scale={false}
+        meter={<Meter db={stereo ? inMeter.left : inMeter.db} right={stereo ? inMeter.right : undefined} peak={inMeter.hold} ticks={[0, -6, -12, -18, -30, -48]} />}
+        onInput={(db) => s.input?.setGainDb(db)} onChange={(db) => { s.prefs = savePrefs({ gainDb: db }); }} />
       <button class={'strip-btn' + (monOn.value ? ' on' : '')} aria-pressed={monOn.value}
+        title="Hear your own input through the app (adds a little delay; most interfaces have a zero-latency monitor knob instead)"
         onClick={() => { monOn.value = !monOn.value; s.setMonitor(monOn.value); s.prefs = savePrefs({ monitor: monOn.value }); }}>
         Monitor {monOn.value ? 'on' : 'off'}
       </button>
@@ -452,23 +473,28 @@ function SelfStrip({ s }: { s: JamSession }) {
 
 function RemoteStrip({ s, info }: { s: JamSession; info: RemoteInfo }) {
   const id = info.peer.id;
+  const name = info.peer.name;
   const strip = s.strip(id);
   const m = useMeter('peer:' + id, () => s.strip(id)?.meter.view ?? null);
-  const mute = useSignal(false);
-  const solo = useSignal(false);
+  // The strip owns the state, so hiding the mixer or a re-render never shows a different value than you hear.
+  const mute = useSignal(strip?.muted ?? false);
+  const solo = useSignal(strip?.soloed ?? false);
   if (!strip) return null;
+  const keep = () => rememberStrip(name, { db: strip.getFaderDb(), pan: strip.getPan() });
+  const lat = info.estLatencyMs;
   return (
-    <StripShell name={info.peer.name} color={info.peer.color} sub={info.peer.instrument ? label(info.peer.instrument) : undefined} clip={m.clip.value}>
-      <PanKnob label={`${info.peer.name} pan`} value={0} onInput={(v) => strip.setPan(v)} />
-      <div class="strip-body">
-        <Meter db={m.db} />
-        <Fader label={`${info.peer.name} volume`} value={strip.getFaderDb()} onInput={(db) => strip.setFaderDb(db)} />
-      </div>
+    <StripShell name={name} color={info.peer.color} sub={info.peer.instrument ? label(info.peer.instrument) : undefined} meter={m}
+      class={(mute.value ? 'is-muted' : '') + (solo.value ? ' is-solo' : '')}
+      top={<PanKnob label={`${name} pan`} value={strip.getPan()} onInput={(v) => strip.setPan(v)} onChange={keep} />}>
+      <Fader label={`${name} volume`} value={strip.getFaderDb()} onInput={(db) => strip.setFaderDb(db)} onChange={keep}
+        meter={<Meter db={m.left} right={m.right} peak={m.hold} map={stripMap} />} />
       <div class="strip-ms">
-        <IconButton size="sm" icon="mute" label={`Mute ${info.peer.name}`} pressed={mute.value} tone="danger" onClick={() => { mute.value = !mute.value; strip.setMute(mute.value); }} />
-        <IconButton size="sm" icon="solo" label={`Solo ${info.peer.name}`} pressed={solo.value} tone="warn" onClick={() => { solo.value = !solo.value; strip.setSolo(solo.value); }} />
+        <button type="button" class={'strip-toggle mute' + (mute.value ? ' on' : '')} aria-pressed={mute.value} aria-label={`Mute ${name}`} title="Mute (only for you)"
+          onClick={() => { mute.value = !mute.value; strip.setMute(mute.value); }}>M</button>
+        <button type="button" class={'strip-toggle solo' + (solo.value ? ' on' : '')} aria-pressed={solo.value} aria-label={`Solo ${name}`} title="Solo (only for you)"
+          onClick={() => { solo.value = !solo.value; strip.setSolo(solo.value); }}>S</button>
       </div>
-      <span class="strip-lat mono">{info.estLatencyMs == null ? '– ms' : Math.round(info.estLatencyMs) + ' ms'}</span>
+      <span class={'strip-lat mono' + (lat != null && lat > 40 ? ' far' : '')} title="Estimated delay from them to you, one way">{lat == null ? '– ms' : Math.round(lat) + ' ms'}</span>
     </StripShell>
   );
 }
@@ -476,11 +502,9 @@ function RemoteStrip({ s, info }: { s: JamSession; info: RemoteInfo }) {
 function MasterStrip({ s }: { s: JamSession }) {
   const m = useMeter('master', () => s.engine?.masterMeter.view ?? null);
   return (
-    <StripShell name="Master" clip={m.clip.value} class="strip-master">
-      <div class="strip-body">
-        <Meter db={m.db} />
-        <Fader label="Master volume" value={0} onInput={(db) => s.mixer?.setMasterDb(db)} />
-      </div>
+    <StripShell name="Master" meter={m} class="strip-master">
+      <Fader label="Master volume" value={s.mixer?.masterDb ?? 0} onInput={(db) => s.mixer?.setMasterDb(db)} onChange={rememberMaster}
+        meter={<Meter db={m.left} right={m.right} peak={m.hold} map={stripMap} />} />
       <label class="strip-mini">
         <span>Click</span>
         <input type="range" min={-40} max={0} step={1} defaultValue={String(s.prefs.metronomeDb)} aria-label="Metronome volume"

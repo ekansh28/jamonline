@@ -14,6 +14,7 @@ export class ChannelStrip {
   private readonly fader: GainNode;
   private readonly ctx: BaseAudioContext;
   private faderDb = 0;
+  private panValue = 0;
   muted = false;
   soloed = false;
   private audible = true;
@@ -31,7 +32,8 @@ export class ChannelStrip {
 
   setFaderDb(db: number) { this.faderDb = db; this.apply(); }
   getFaderDb() { return this.faderDb; }
-  setPan(p: number) { this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p)), this.ctx.currentTime, RAMP); }
+  setPan(p: number) { this.panValue = Math.max(-1, Math.min(1, p)); this.pan.pan.setTargetAtTime(this.panValue, this.ctx.currentTime, RAMP); }
+  getPan() { return this.panValue; }
   setMute(m: boolean) { this.muted = m; this.onChange?.(); }
   setSolo(s: boolean) { this.soloed = s; this.onChange?.(); }
 
@@ -73,7 +75,9 @@ export class Mixer {
     this.recompute();
   }
 
-  setMasterDb(db: number) { this.engine.master.gain.setTargetAtTime(fromDb(db), this.engine.ctx.currentTime, RAMP); }
+  /** Master level the UI should show; kept here so the controls can be hidden and shown again. */
+  masterDb = 0;
+  setMasterDb(db: number) { this.masterDb = db; this.engine.master.gain.setTargetAtTime(fromDb(db), this.engine.ctx.currentTime, RAMP); }
 
   private recompute() {
     const anySolo = [...this.strips.values()].some((s) => s.soloed);
