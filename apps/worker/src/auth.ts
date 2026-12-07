@@ -25,15 +25,38 @@ export function userByHandle(db: Db, handle: string) {
   return db.get<UserRow>(`SELECT ${USER_COLS} FROM users WHERE handle = ?`, handle);
 }
 
-export async function sessionUser(db: Db, req: Request): Promise<UserRow | null> {
+/** Per-instance memo of recent session lookups: token hash → user, reused only by GET requests. */
+const sessionMemo = new Map<string, { user: UserRow; until: number }>();
+
+/** `cacheMs` > 0 lets a GET reuse a lookup this instance made in the last `cacheMs`; any other request
+ *  asks the Store and refreshes the memo, so writes (and reads right after your own writes) stay exact. */
+export async function sessionUser(db: Db, req: Request, cacheMs = 0): Promise<UserRow | null> {
   const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE];
   if (!token || token.length > 128) return null;
+  const hash = await sha256Hex(token);
+  const now = Date.now();
+  const reuse = cacheMs > 0 && (req.method === 'GET' || req.method === 'HEAD');
+  if (reuse) {
+    const hit = sessionMemo.get(hash);
+    if (hit && hit.until > now) return hit.user;
+  }
   const row = await db.get<UserRow>(
     `SELECT ${PREFIXED_COLS} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
-    await sha256Hex(token), Date.now(),
+    hash, now,
   );
+  // Only GETs fill the memo. A write may change the user (name, handle, deletion), so it clears the memo
+  // and the next GET asks the Store again.
+  if (!reuse || !row) sessionMemo.delete(hash);
+  else {
+    if (sessionMemo.size > 5000) sessionMemo.clear();
+    sessionMemo.set(hash, { user: row, until: now + cacheMs });
+  }
   return row ?? null;
 }
+
+/** Forget a session in this instance (logout, account changes). Other instances expire it within the cache time. */
+export function forgetSession(tokenHash: string) { sessionMemo.delete(tokenHash); }
+function forgetUser(userId: string) { for (const [h, e] of sessionMemo) if (e.user.id === userId) sessionMemo.delete(h); }
 
 function cookie(value: string, maxAgeSec: number, secure: boolean): string {
   const parts = [`${SESSION_COOKIE}=${value}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', `Max-Age=${maxAgeSec}`];
@@ -144,7 +167,7 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
     }
     // Replace the year-long browser session with a normal account session.
     const token = parseCookies(ctx.request.headers.get('cookie'))[SESSION_COOKIE];
-    if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', await sha256Hex(token));
+    if (token) { const h = await sha256Hex(token); forgetSession(h); await db.run('DELETE FROM sessions WHERE token_hash = ?', h); }
     await startSession(ctx, db, ctx.user.id);
     return { user: toSelfUser((await userById(db, ctx.user.id))!) };
   });
@@ -172,7 +195,7 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
 
   r.public('POST', '/api/auth/logout', async (ctx) => {
     const token = parseCookies(ctx.request.headers.get('cookie'))[SESSION_COOKIE];
-    if (token) await new Db(ctx.env.DB).run('DELETE FROM sessions WHERE token_hash = ?', await sha256Hex(token));
+    if (token) { const h = await sha256Hex(token); forgetSession(h); await new Db(ctx.env.DB).run('DELETE FROM sessions WHERE token_hash = ?', h); }
     clearCookie(ctx);
     return undefined;
   });
@@ -224,6 +247,7 @@ export function authRoutes(r: Router, onUserDeleted: OnUserDeleted) {
       db.prep("UPDATE rooms SET creator_name = 'Deleted user' WHERE creator_id = ?", uid), // creator_id is SET NULL by FK
       db.prep('DELETE FROM users WHERE id = ?', uid), // cascades: sessions, friend_requests, blocks, bands owned, band_members, history, room_bans
     ]);
+    forgetUser(uid);
     await onUserDeleted(ctx.env, uid, live);
     log(ctx.env, { msg: 'account_deleted' });
     clearCookie(ctx);

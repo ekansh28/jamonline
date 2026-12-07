@@ -62,9 +62,12 @@ export function ticketSecret(env: { SECRET?: string; DB?: D1Database }): Promise
   if (!env.DB) return Promise.resolve(undefined);
   dbSecret ??= (async () => {
     const db = env.DB!;
-    await db.prepare('INSERT OR IGNORE INTO app_secrets (name, value, created_at) VALUES (?, ?, ?)').bind('ticket', newId(32) + newId(32), Date.now()).run();
-    const row = await db.prepare('SELECT value FROM app_secrets WHERE name = ?').bind('ticket').first<{ value: string }>();
-    return row?.value;
+    // One round trip: the Store object may be on another continent.
+    const [, sel] = await db.batch([
+      db.prepare('INSERT OR IGNORE INTO app_secrets (name, value, created_at) VALUES (?, ?, ?)').bind('ticket', newId(32) + newId(32), Date.now()),
+      db.prepare('SELECT value FROM app_secrets WHERE name = ?').bind('ticket'),
+    ]);
+    return (sel.results[0] as { value: string } | undefined)?.value;
   })().catch((e) => { dbSecret = null; throw e; });
   return dbSecret;
 }

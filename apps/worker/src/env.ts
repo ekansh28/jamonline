@@ -46,6 +46,11 @@ export interface Env {
   /** How long a room waits to write its occupancy to the Store after a change, so bursts of joins/leaves
    *  cost one write (ms; 0 = write immediately). */
   MIRROR_DELAY_MS?: string;
+  /** How long a server instance may reuse a session lookup for GET requests (ms; 0 = always ask the Store).
+   *  Writes always check the Store. Each lookup is a full trip to the Store object, which may be far away. */
+  SESSION_CACHE_MS?: string;
+  /** How long a server instance may reuse a public room-list answer (ms; 0 = off). */
+  ROOM_LIST_CACHE_MS?: string;
 }
 
 const MIN = 60_000;
@@ -62,6 +67,8 @@ export interface Config {
   maxLivePeople: number;
   dailyJoinLimit: number;
   mirrorDelayMs: number;
+  sessionCacheMs: number;
+  roomListCacheMs: number;
   reconnectGraceMs: number;
   idleUnlistMs: number;
   trustProxy: boolean;
@@ -106,6 +113,8 @@ export function config(env: Env): Config {
     maxLivePeople: num(env.MAX_LIVE_PEOPLE, 0, 0, 1_000_000),
     dailyJoinLimit: num(env.DAILY_JOIN_LIMIT, 0, 0, 100_000_000),
     mirrorDelayMs: num(env.MIRROR_DELAY_MS, 3000, 0, 60_000),
+    sessionCacheMs: num(env.SESSION_CACHE_MS, 30_000, 0, 300_000),
+    roomListCacheMs: num(env.ROOM_LIST_CACHE_MS, 2000, 0, 60_000),
     reconnectGraceMs: num(env.RECONNECT_GRACE_MS, 60_000, 0, 3600_000),
     idleUnlistMs: num(env.IDLE_UNLIST_MS, 30 * MIN, 1, 7 * 24 * 60 * MIN),
     trustProxy: env.TRUST_PROXY === '1',

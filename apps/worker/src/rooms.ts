@@ -46,8 +46,25 @@ export function summary(row: RoomRow): RoomSummary {
   };
 }
 
+const listMemo = new Map<string, { body: { rooms: RoomSummary[] }; until: number }>();
+
 export function roomRoutes(r: Router) {
   r.public('GET', '/api/rooms', async (ctx: Ctx) => {
+    // The list is the same for everyone, and room counts are only written every few seconds anyway, so
+    // an instance reuses an answer briefly instead of asking the distant Store on every request.
+    const key = ctx.url.search;
+    const ttl = ctx.cfg.roomListCacheMs;
+    const hit = ttl > 0 ? listMemo.get(key) : undefined;
+    if (hit && hit.until > Date.now()) return hit.body;
+    const body = await listRooms(ctx);
+    if (ttl > 0) {
+      if (listMemo.size > 200) listMemo.clear();
+      listMemo.set(key, { body, until: Date.now() + ttl });
+    }
+    return body;
+  });
+
+  async function listRooms(ctx: Ctx) {
     const q = ctx.query;
     // Listed = occupied, or active within IDLE_UNLIST_MS (idle rooms drop out of the listing but survive).
     const where = ["visibility = 'public'", '(occupancy > 0 OR last_active_at >= ?)'];
@@ -76,7 +93,7 @@ export function roomRoutes(r: Router) {
     const rows = await new Db(ctx.env.DB).all<RoomRow>(
       `SELECT ${ROOM_COLS} FROM rooms WHERE ${where.join(' AND ')} ORDER BY occupancy DESC, created_at DESC LIMIT 100`, ...params);
     return { rooms: rows.map(summary) };
-  });
+  }
 
   r.public('GET', '/api/rooms/:id', async (ctx) => {
     const row = await getRoom(new Db(ctx.env.DB), ctx.params.id);

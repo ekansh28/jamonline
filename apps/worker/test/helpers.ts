@@ -26,6 +26,8 @@ export interface Overrides {
   dailyJoinLimit?: number;
   /** default 0 (write occupancy immediately) so tests can assert it right after a join */
   mirrorDelayMs?: number;
+  sessionCacheMs?: number;
+  roomListCacheMs?: number;
   /** serve this directory as the static assets instead of ../web/dist */
   assets?: string;
 }
@@ -68,6 +70,8 @@ export async function start(o: Overrides = {}): Promise<TestServer> {
     MAX_LIVE_PEOPLE: String(o.maxLivePeople ?? 0),
     DAILY_JOIN_LIMIT: String(o.dailyJoinLimit ?? 0),
     MIRROR_DELAY_MS: String(o.mirrorDelayMs ?? 0),
+    SESSION_CACHE_MS: String(o.sessionCacheMs ?? 0),
+    ROOM_LIST_CACHE_MS: String(o.roomListCacheMs ?? 0),
     ...(o.ticketTtlMs !== undefined ? { TICKET_TTL_MS: String(o.ticketTtlMs) } : {}),
     ...(o.idleUnlistMs !== undefined ? { IDLE_UNLIST_MS: String(o.idleUnlistMs) } : {}),
   };
