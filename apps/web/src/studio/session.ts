@@ -503,9 +503,12 @@ export class JamSession {
     this.sig.setClockMode(this.isSpectator ? (timed ? 'relaxed' : 'off') : timed ? 'tight' : 'relaxed');
   }
 
+  private quietTimer: ReturnType<typeof setTimeout> | undefined;
+
   private applyMetronome() {
     const room = this.room.value;
     const met = this.metronome;
+    clearTimeout(this.quietTimer);
     this.updateClockMode();
     if (!room || !met || !this.sig) return;
     if (room.mode === 'interval') {
@@ -520,8 +523,14 @@ export class JamSession {
       const barMs = beatMs * room.timeSig[0];
       const anchor = startAt > now ? startAt : startAt + Math.ceil((now - startAt) / barMs) * barMs;
       met.start(anchor, now, room.bpm, room.timeSig[0]);
-      if (!room.metronome.running) met.setVolume(0);
-      else met.setVolume(fromDb(this.prefs.metronomeDb));
+      const m = room.metronome;
+      const quietAt = m.running && m.countIn && m.clickAfter === false ? m.startAt + m.countIn * barMs : null;
+      if (!m.running || (quietAt !== null && now >= quietAt - 30)) met.setVolume(0);
+      else {
+        met.setVolume(fromDb(this.prefs.metronomeDb));
+        // Count-in only: go quiet just before the first bar of the song (the next click is on that bar line).
+        if (quietAt !== null) this.quietTimer = setTimeout(() => met.setVolume(0), Math.max(0, quietAt - 30 - now));
+      }
     } else met.stop();
   }
 
@@ -532,7 +541,14 @@ export class JamSession {
   }
   setReady(r: boolean) { this.send({ t: 'state', ready: r }); }
   setMonitor(on: boolean, db = this.prefs.monitorDb) { this.selfStrip?.setFaderDb(on ? db : -Infinity); }
-  setMetronomeVolumeDb(db: number) { this.prefs.metronomeDb = db; if (this.room.value?.metronome.running) this.metronome?.setVolume(fromDb(db)); }
+  setMetronomeVolumeDb(db: number) {
+    this.prefs.metronomeDb = db;
+    const m = this.room.value?.metronome;
+    const quiet = m?.countIn && m.clickAfter === false && this.sig && this.sig.clock.serverNow() >= m.startAt + m.countIn * (60000 / this.room.value!.bpm) * this.room.value!.timeSig[0];
+    if (m?.running && !quiet) this.metronome?.setVolume(fromDb(db));
+  }
+  /** One bar of clicks on the shared clock, then quiet: everyone starts the song together. */
+  countIn(bars = 1) { if (this.room.value && this.sig) this.send({ t: 'metro', running: true, countIn: bars, clickAfter: false }); }
   sendChat(text: string) { const t = text.trim(); if (t) this.send({ t: 'chat', text: t }); }
   setChatOpen(open: boolean) { this.chatOpen = open; if (open) this.unread.value = 0; }
   updateRoom(p: { bpm?: number; timeSig?: [number, number]; locked?: boolean; intervalBars?: number }) { this.send({ t: 'room', ...p }); }
@@ -574,6 +590,7 @@ export class JamSession {
 
   private async teardownAudio() {
     clearInterval(this.statsTimer);
+    clearTimeout(this.quietTimer);
     this.feed?.sender.close();
     this.feed = null;
     this.fanout.close();

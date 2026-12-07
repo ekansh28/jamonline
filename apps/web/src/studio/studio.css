@@ -260,3 +260,8 @@
 .tuner.in-tune .tuner-note { color: var(--ok-text); }
 .tuner-read { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .tuner-needle { transition: none; } }
+
+/* Count-in */
+.count-in { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; pointer-events: none; z-index: 30; }
+.count-in-label { font-size: 18px; font-weight: 600; color: var(--text-2); }
+.count-in-beat { font-size: 144px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--accent); min-height: 144px; }

@@ -40,7 +40,7 @@ Owners: **Lead** (technical lead / integration), **Arch**, **Audio**, **Net**, *
 | T2.1 | Backend: auth, rooms, tickets, signaling, moderation, social (Node) | BE | T0.2 | ✅ | 35/35 server tests |
 | T2.2 | Studio UI: transport bar, participants, mixer, chat, perf mode, shortcuts | FE, UX | T1.*, T0.6 | ✅ | e2e 17/17, screenshots 1440/834/390 |
 | T2.3 | Personal mixer (fader, pan, mute, solo, master, per-channel latency) | Audio, FE | T2.2 | ✅ | e2e remote meter |
-| T2.4 | Shared metronome aligned to server clock; BPM/time signature | Audio | T1.5 | ✅ | e2e beat lights + BPM propagation |
+| T2.4 | Shared metronome aligned to server clock; BPM/time signature | Audio | T1.5 | ✅ | e2e beat lights + BPM propagation; count-in (N) one bar then quiet, `e2e/countin.e2e.mjs` 5/5 |
 | T2.5 | Session modes Live / Studio / Interval (distinct behaviour + UI) | Audio, FE | T2.4 | 🟡 | Interval delay math unit-tested; Studio mode has no effects yet |
 | T2.6 | Local multitrack recording, 24-bit WAV stems, markers, notice to others | Audio | T2.3 | ✅ | e2e: 3 stems saved, notice shown |
 | T2.7 | One-click join from invite link (guest identity) | BE, FE | T2.1 | ✅ | e2e: click→studio 151 ms |

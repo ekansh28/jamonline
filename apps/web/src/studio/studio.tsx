@@ -176,6 +176,7 @@ function LiveStudio({ s }: { s: JamSession }) {
       else if (k === 't' && !s.isSpectator) showTuner.value = true;
       else if (k === 'p') perf.value = !perf.value;
       else if (k === 'k' && s.isMod) s.toggleMetronome();
+      else if (k === 'n' && s.isMod) s.countIn(1);
       else if (k === 'r') toggleRec();
       else if (k === 'b' && s.recordingLocal.value) { s.addMarker('Marker'); toast('Marker added'); }
       else if (k === '?') showKeys.value = true;
@@ -206,6 +207,7 @@ function LiveStudio({ s }: { s: JamSession }) {
         {s.status.value === 'reconnecting' && <div class="studio-banner warn" role="status"><Icon name="refresh" size={16} /> Lost the connection to the room server. Audio between musicians may keep going; reconnecting…</div>}
         {someoneRecording && <div class="studio-banner rec" role="status"><span class="rec-dot" aria-hidden="true" /> {recorderName} is recording this session on their device.</div>}
         {s.inputLost.value && <div class="studio-banner danger" role="alert"><Icon name="alert" size={16} /> Your audio input disconnected. <Button size="sm" variant="secondary" onClick={() => s.reopenInput().catch((e) => toast.error(errorMessage(e)))}>Reconnect input</Button></div>}
+        <CountIn s={s} />
         {room.mode === 'interval' && <IntervalView s={s} />}
         <Stage s={s} onInvite={() => (showInvite.value = true)} />
       </main>
@@ -306,6 +308,7 @@ function TransportBar(p: {
 
       <div class="dock" role="toolbar" aria-label="Session controls">
         {!s.isSpectator && <Tool icon="mute" text={p.muted ? 'Muted' : 'Mute'} label="Mute your instrument (M)" pressed={p.muted} tone="danger" onClick={p.onMute} />}
+ {mod && <Tool icon="play" text="Count" label="Count in: one bar of clicks for everyone, then quiet (N)" onClick={() => s.countIn(1)} />}
         {mod && <Tool icon="metronome" text="Click" label={(room.metronome.running ? 'Stop' : 'Start') + ' shared metronome (K)'} pressed={room.metronome.running} onClick={() => s.toggleMetronome()} />}
         <Tool icon="record" text={recLocal ? 'Stop' : 'Record'} label={recLocal ? 'Stop recording (R)' : 'Record stems on this device (R)'} pressed={recLocal} tone="danger" onClick={p.onRec} />
         {recLocal && <Tool icon="marker" text="Marker" label="Add marker (B)" onClick={() => { s.addMarker('Marker'); toast('Marker added'); }} />}
@@ -316,6 +319,32 @@ function TransportBar(p: {
         {mod && <Tool icon={room.locked ? 'lock' : 'unlock'} text={room.locked ? 'Locked' : 'Lock'} label="Lock room to new musicians" pressed={room.locked} onClick={() => s.updateRoom({ locked: !room.locked })} class="hide-sm" />}
       </div>
     </header>
+  );
+}
+
+/** Big beat count during a count-in, on the shared clock so everyone sees the same numbers. */
+function CountIn({ s }: { s: JamSession }) {
+  const room = s.room.value!;
+  const m = room.metronome;
+  const tick = useSignal(0);
+  const active = m.running && !!m.countIn;
+  useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => (tick.value = tick.value + 1), 40);
+    return () => clearInterval(id);
+  }, [active, m.startAt]);
+  if (!active) return null;
+  void tick.value;
+  const beatMs = 60000 / room.bpm, beats = room.timeSig[0] * m.countIn!;
+  const t = s.sharedNow() - m.startAt;
+  if (t >= beats * beatMs) return null;
+  const n = t < 0 ? null : Math.floor(t / beatMs) % room.timeSig[0] + 1;
+  return (
+    <div class="count-in" role="status" aria-live="assertive">
+      <span class="count-in-label">{t < 0 ? 'Get ready' : 'Count-in'}</span>
+      <span class="count-in-beat" aria-hidden="true">{n ?? ''}</span>
+      <span class="sr-only">{t < 0 ? 'Count-in starting' : ''}</span>
+    </div>
   );
 }
 
@@ -462,7 +491,7 @@ function Chat({ s, onClose }: { s: JamSession; onClose: () => void }) {
 }
 
 function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const keys: [string, string][] = [['M', 'Mute or unmute your instrument'], ['K', 'Start or stop shared metronome (host)'], ['R', 'Start or stop recording'], ['B', 'Add marker while recording'], ['T', 'Tuner'], ['I', 'Invite people'], ['X', 'Show or hide the mixer'], ['P', 'Big mixer'], ['C', 'Show or hide chat'], ['?', 'This list']];
+  const keys: [string, string][] = [['M', 'Mute or unmute your instrument'], ['K', 'Start or stop shared metronome (host)'], ['N', 'Count in one bar for everyone (host)'], ['R', 'Start or stop recording'], ['B', 'Add marker while recording'], ['T', 'Tuner'], ['I', 'Invite people'], ['X', 'Show or hide the mixer'], ['P', 'Big mixer'], ['C', 'Show or hide chat'], ['?', 'This list']];
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="sm">
       <dl class="keys">{keys.map(([k, d]) => <div><dt><kbd>{k}</kbd></dt><dd>{d}</dd></div>)}</dl>

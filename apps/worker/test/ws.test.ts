@@ -173,6 +173,11 @@ describe('websocket signaling', () => {
     H.w.send({ t: 'metro', running: true });
     const mt = await A.w.next('room', (m) => m.room.metronome.running);
     assert.ok(mt.room.metronome.startAt >= t0 + 1400 && mt.room.metronome.startAt <= Date.now() + 1600);
+    H.w.send({ t: 'metro', running: true, countIn: 1, clickAfter: false });
+    const ci = await A.w.next('room', (m) => m.room.metronome.countIn === 1);
+    assert.equal(ci.room.metronome.clickAfter, false);
+    H.w.send({ t: 'metro', running: true, countIn: 3 });
+    assert.equal((await H.w.next('error')).code, 'bad_message');
     H.w.send({ t: 'rec', active: true });
     const rec = await A.w.next('room', (m) => m.room.recording.active);
     assert.equal(rec.room.recording.by, H.welcome.self.id);

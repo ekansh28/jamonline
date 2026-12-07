@@ -631,7 +631,10 @@ export class Room extends DurableObject<Env> {
             if (sa === null) throw new MsgError('bad_message', 'startAt must be a server-clock time within the next minute');
             startAt = sa;
           }
-          state.metronome = { running: true, startAt };
+          const countIn = msg.countIn === undefined ? 0 : finite(msg.countIn, 0, 2);
+          if (countIn === null || !Number.isInteger(countIn)) throw new MsgError('bad_message', 'countIn must be 0, 1 or 2 bars');
+          if (msg.clickAfter !== undefined && typeof msg.clickAfter !== 'boolean') throw new MsgError('bad_message', 'clickAfter must be boolean');
+          state.metronome = countIn > 0 ? { running: true, startAt, countIn, clickAfter: msg.clickAfter ?? true } : { running: true, startAt };
         } else {
           state.metronome = { running: false, startAt: 0 };
         }

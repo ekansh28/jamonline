@@ -119,7 +119,9 @@ export interface RoomState {
   bpm: number;
   timeSig: [number, number];
   intervalBars: number;
-  metronome: { running: boolean; startAt: number }; // startAt = server clock ms of bar 1 beat 1
+  /** startAt = server clock ms of bar 1 beat 1. countIn: bars of count-in starting at startAt (0 = none);
+   *  clickAfter false = the click goes quiet after the count-in (the grid keeps running). */
+  metronome: { running: boolean; startAt: number; countIn?: number; clickAfter?: boolean };
   recording: { active: boolean; by: string | null; startAt: number };
 }
 
@@ -129,7 +131,7 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'state'; ready?: boolean; muted?: boolean; instrument?: Instrument | null }
   | { t: 'room'; bpm?: number; timeSig?: [number, number]; locked?: boolean; intervalBars?: number }
-  | { t: 'metro'; running: boolean; startAt?: number }
+  | { t: 'metro'; running: boolean; startAt?: number; countIn?: number; clickAfter?: boolean }
   | { t: 'rec'; active: boolean }
   | { t: 'mod'; action: 'kick' | 'promote' | 'demote' | 'spectate'; peerId: string }
   | { t: 'clock'; c0: number }
