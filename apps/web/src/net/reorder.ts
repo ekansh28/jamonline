@@ -13,6 +13,8 @@ export class ReorderBuffer<T> {
   lostCount = 0;
   late = 0;
   duplicates = 0;
+  /** Packets rebuilt from the redundant copy in the next packet. */
+  recovered = 0;
   private readonly held = new Map<number, T>();
   /** Later packets allowed to wait behind a hole before it is declared lost (tunable at runtime). */
   maxHold: number;
@@ -42,6 +44,18 @@ export class ReorderBuffer<T> {
   }
 
   hasGap(): boolean { return this.held.size > 0; }
+
+  /** Offer a redundant copy of `seq`. Used only if that packet is still missing and not yet given up on. */
+  recover(seq: number, item: T): boolean {
+    if (this.next < 0 || seqDiff(seq, this.next) < 0 || this.held.has(seq)) return false;
+    this.recovered++;
+    this.held.set(seq, item);
+    this.drain();
+    return true;
+  }
+
+  /** Loss before redundancy recovery: what the network did, which decides whether redundancy is needed. */
+  rawLossCount(): number { return this.lostCount + this.recovered; }
 
   /** Declare the current gap lost and continue with the oldest held packet. */
   flushGap(): void {

@@ -44,10 +44,19 @@ export interface PeerLinkOptions {
 }
 
 /** Anything that can push codec packets into a set of data channels. */
-export interface PacketSource { addChannel(dc: RTCDataChannel): void; removeChannel(dc: RTCDataChannel): void }
+export interface PacketSource {
+  /** `red`: the receiver understands packets that carry a redundant copy of the previous frame. */
+  addChannel(dc: RTCDataChannel, red?: boolean): void;
+  removeChannel(dc: RTCDataChannel): void;
+  /** A receiver's raw loss (%), so the source can switch redundancy on. */
+  reportLoss?(pct: number): void;
+}
+
+/** How often a receiver tells the sender its raw packet loss. */
+const LOSS_REPORT_MS = 2000;
 
 /** What this peer can *receive*. */
-interface Caps { codecDecode: boolean }
+interface Caps { codecDecode: boolean; red?: boolean }
 
 export class PeerLink {
   readonly pc: RTCPeerConnection;
@@ -73,6 +82,8 @@ export class PeerLink {
   private failTimer: ReturnType<typeof setTimeout> | undefined;
   private statsPrev: Awaited<ReturnType<typeof pollPcStats>>['prev'] | undefined;
   private readonly opus: OpusParams;
+  private lossTimer: ReturnType<typeof setInterval> | undefined;
+  private lossPrev = { got: 0, lost: 0 };
 
   constructor(o: PeerLinkOptions) {
     this.o = o;
@@ -163,11 +174,16 @@ export class PeerLink {
         if (this.o.echoResponder && reflectEcho(buf, this.echoDc!)) return;
         this.onEchoReply?.(buf);
       };
-      this.ctlDc.onopen = () => this.ctlDc!.send(JSON.stringify({ caps: { codecDecode: this.o.canDecodeCodec } satisfies Caps }));
+      this.ctlDc.onopen = () => {
+        this.ctlDc!.send(JSON.stringify({ caps: { codecDecode: this.o.canDecodeCodec, red: true } satisfies Caps }));
+        clearInterval(this.lossTimer);
+        this.lossTimer = setInterval(() => this.reportLoss(), LOSS_REPORT_MS);
+      };
       this.ctlDc.onmessage = (e) => {
         try {
           const m = JSON.parse(e.data as string);
           if (m.caps) { this.remoteCaps = m.caps; this.applySendTransport(); }
+          if (typeof m.loss === 'number' && Number.isFinite(m.loss)) this.o.codecSender?.reportLoss?.(m.loss);
         } catch { /* ignore */ }
       };
     }
@@ -181,7 +197,7 @@ export class PeerLink {
     this.sendTransport = next;
     const sender = this.transceiver?.sender;
     if (next === 'codec') {
-      this.o.codecSender!.addChannel(this.audioDc!);
+      this.o.codecSender!.addChannel(this.audioDc!, !!this.remoteCaps?.red);
       sender?.replaceTrack(null).catch(() => {});
     } else {
       if (this.audioDc) this.o.codecSender?.removeChannel(this.audioDc);
@@ -238,6 +254,16 @@ export class PeerLink {
     }
   }
 
+  /** Tell the sender how many of its packets the network lost lately (before redundancy recovery). */
+  private reportLoss() {
+    const r = this.codecRx.reorder;
+    const got = r.received, lost = r.rawLossCount(); // each sent packet is either received or lost on the wire
+    const dGot = got - this.lossPrev.got, dLost = lost - this.lossPrev.lost;
+    this.lossPrev = { got, lost };
+    if (dGot + dLost <= 0 || this.ctlDc?.readyState !== 'open') return;
+    this.ctlDc.send(JSON.stringify({ loss: (100 * dLost) / (dGot + dLost) }));
+  }
+
   restartIce() {
     if (this.state === 'closed') return;
     try { this.pc.restartIce(); } catch { /* old browsers */ }
@@ -264,6 +290,7 @@ export class PeerLink {
     this.state = 'closed';
     clearTimeout(this.disconnectTimer);
     clearTimeout(this.failTimer);
+    clearInterval(this.lossTimer);
     if (this.audioDc) this.o.codecSender?.removeChannel(this.audioDc);
     this.remoteTrack?.dispose();
     this.codecRx.close();

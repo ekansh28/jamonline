@@ -10,7 +10,7 @@ import { defaultJitterConfig, type JitterConfig } from '../audio/jitter.ts';
 import { RB_SEQ, type Ring } from '../audio/ring.ts';
 import { StreamResampler } from '../audio/resample.ts';
 import { PS_BUFFERED, PS_TARGET, PS_UNDERRUNS, PS_DRIFT_PPM, PS_CONCEALED, PS_LOW } from '../audio/worklets/meter-math.ts';
-import { packPacket, unpackHeader, payloadOf, FLAG_ECHO_REQ, FLAG_ECHO_REPLY, HEADER_BYTES } from './packet.ts';
+import { packPacket, packRed, unpackHeader, splitPayload, FLAG_ECHO_REQ, FLAG_ECHO_REPLY, HEADER_BYTES } from './packet.ts';
 import { InterarrivalJitter, DelayWindow } from './seqstats.ts';
 import { ReorderBuffer } from './reorder.ts';
 
@@ -54,12 +54,24 @@ export async function codecSupport(cfg: CodecConfig, ctxRate: number): Promise<C
 
 export interface CaptureTap { ring: Ring; shared: boolean; port: MessagePort }
 
-export interface CodecSenderStats { packets: number; bytes: number; dropped: number; encodeQueue: number; lastPacketBytes: number }
+export interface CodecSenderStats { packets: number; bytes: number; dropped: number; encodeQueue: number; lastPacketBytes: number; redundant: boolean }
+
+/** Redundancy switches on when a listener reports more raw loss than this (%), and stays on this long after the last report. */
+export const RED_ON_LOSS_PCT = 0.5;
+export const RED_HOLD_MS = 20_000;
 
 /** Encodes one capture tap once and fans packets out to every registered DataChannel. */
 export class CodecSender {
-  readonly stats: CodecSenderStats = { packets: 0, bytes: 0, dropped: 0, encodeQueue: 0, lastPacketBytes: 0 };
+  readonly stats: CodecSenderStats = { packets: 0, bytes: 0, dropped: 0, encodeQueue: 0, lastPacketBytes: 0, redundant: false };
   private readonly channels = new Set<RTCDataChannel>();
+  /** Channels whose receiver understands redundant packets (older clients get plain ones). */
+  private readonly redOk = new Set<RTCDataChannel>();
+  /** Redundancy: 'auto' follows listeners' loss reports; 'off' for the echo test sender. */
+  redundancy: 'auto' | 'on' | 'off' = 'auto';
+  private redUntil = 0;
+  /** Test hook: drop this share of outgoing packets (0–1) to simulate a lossy network. */
+  testDropRate = 0;
+  private prev: { seq: number; frames: number; data: Uint8Array } | null = null;
   private readonly encoder: AudioEncoder;
   private readonly sr: number;
   private readonly encRate: number;
@@ -96,8 +108,17 @@ export class CodecSender {
     this.encoder.configure(encoderConfig(cfg, encodeRate));
   }
 
-  addChannel(dc: RTCDataChannel) { dc.binaryType = 'arraybuffer'; this.channels.add(dc); }
-  removeChannel(dc: RTCDataChannel) { this.channels.delete(dc); }
+  addChannel(dc: RTCDataChannel, red = false) { dc.binaryType = 'arraybuffer'; this.channels.add(dc); if (red) this.redOk.add(dc); else this.redOk.delete(dc); }
+  removeChannel(dc: RTCDataChannel) { this.channels.delete(dc); this.redOk.delete(dc); }
+
+  /** A listener's raw packet loss over the last few seconds (%). */
+  reportLoss(pct: number) {
+    if (pct > RED_ON_LOSS_PCT) this.redUntil = performance.now() + RED_HOLD_MS;
+  }
+
+  private redActive(): boolean {
+    return this.redundancy === 'on' || (this.redundancy === 'auto' && performance.now() < this.redUntil);
+  }
   get channelCount() { return this.channels.size; }
 
   start() {
@@ -173,23 +194,30 @@ export class CodecSender {
     chunk.copyTo(this.packetBuf.subarray(HEADER_BYTES, HEADER_BYTES + len));
     const captureLocal = this.anchor + chunk.timestamp / 1000;
     const frames = Math.round(((chunk.duration ?? this.cfg.frameUs) * OPUS_RATE) / 1e6);
-    const pkt = packPacket(
-      { flags: this.flags, channels: this.cfg.channels, frames, seq: this.seq++, captureMs: this.toShared(captureLocal) },
-      this.packetBuf.subarray(HEADER_BYTES, HEADER_BYTES + len),
-    );
-    this.stats.lastPacketBytes = pkt.byteLength;
+    const payload = this.packetBuf.subarray(HEADER_BYTES, HEADER_BYTES + len);
+    const h = { flags: this.flags, channels: this.cfg.channels, frames, seq: this.seq++, captureMs: this.toShared(captureLocal) };
+    const pkt = packPacket(h, payload);
+    // Redundant copy: this frame plus the previous one, for receivers that can use it.
+    const red = this.redActive() && this.redOk.size > 0 && this.prev && this.prev.seq === ((h.seq - 1) >>> 0) && this.prev.frames === frames
+      ? packRed(h, payload, this.prev.data) : null;
+    this.stats.redundant = !!red;
+    this.prev = { seq: h.seq, frames, data: payload.slice() };
+    this.stats.lastPacketBytes = (red ?? pkt).byteLength;
+    if (this.testDropRate > 0 && Math.random() < this.testDropRate) return;
     for (const dc of this.channels) {
       if (dc.readyState !== 'open') continue;
       if (dc.bufferedAmount > MAX_BUFFERED_BYTES) { this.stats.dropped++; continue; }
-      dc.send(pkt as Uint8Array<ArrayBuffer>);
+      const out = red && this.redOk.has(dc) ? red : pkt;
+      dc.send(out as Uint8Array<ArrayBuffer>);
       this.stats.packets++;
-      this.stats.bytes += pkt.byteLength;
+      this.stats.bytes += out.byteLength;
     }
   }
 }
 
 export interface CodecReceiverStats {
-  packets: number; lossPct: number; late: number; jitterMs: number; oneWayMinMs: number; oneWayAvgMs: number;
+  /** lossPct is what was heard (after recovery); recovered counts packets rebuilt from redundant copies. */
+  packets: number; lossPct: number; recovered: number; late: number; jitterMs: number; oneWayMinMs: number; oneWayAvgMs: number;
   /** bufferMs: instantaneous level; lowMs: low envelope (headroom actually kept); targetMs: desired headroom. */
   bufferMs: number; lowMs: number; targetMs: number; underruns: number; driftPpm: number; concealedMs: number; decodeErrors: number;
 }
@@ -198,7 +226,7 @@ export interface CodecReceiverStats {
 export class CodecReceiver {
   /** Connect this to the channel strip. */
   readonly output: GainNode;
-  readonly reorder: ReorderBuffer<{ buf: ArrayBuffer; frames: number }>;
+  readonly reorder: ReorderBuffer<{ data: Uint8Array; frames: number }>;
   readonly jitter = new InterarrivalJitter();
   readonly delay = new DelayWindow(400);
   lastPacketAt = 0;
@@ -230,7 +258,7 @@ export class CodecReceiver {
     this.output = new GainNode(engine.ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
     if (this.sr !== OPUS_RATE) this.resampler = new StreamResampler(OPUS_RATE, this.sr, 2);
     this.reorder = new ReorderBuffer({
-      decode: (_seq, p) => this.decode(p.buf, p.frames),
+      decode: (_seq, p) => this.decode(p.data, p.frames),
       lost: (_seq, n) => { this.order.push(Math.round((n * this.packetFrames))); this.drainOrder(); },
     }, 2);
   }
@@ -246,7 +274,11 @@ export class CodecReceiver {
     this.jitter.push(h.captureMs, arrival);
     this.delay.push(arrival - h.captureMs);
     this.ensure(h.channels, h.frames);
-    this.reorder.push(h.seq, { buf, frames: h.frames });
+    const parts = splitPayload(buf, h.flags);
+    if (!parts) return;
+    // A redundant copy fills the hole left by a lost previous packet before this one is queued.
+    if (parts.prev) this.reorder.recover((h.seq - 1) >>> 0, { data: parts.prev, frames: h.frames });
+    this.reorder.push(h.seq, { data: parts.primary, frames: h.frames });
     clearTimeout(this.gapTimer);
     // How long can we wait for a hole to fill? As long as the playout headroom lasts: waiting longer
     // would underrun anyway. So the reorder window follows the jitter buffer's low envelope.
@@ -259,10 +291,10 @@ export class CodecReceiver {
     }
   }
 
-  private decode(buf: ArrayBuffer, frames: number) {
+  private decode(data: Uint8Array, frames: number) {
     if (!this.decoder || this.closed || this.decoder.state === 'closed') return;
     this.order.push('d');
-    this.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.ts, data: payloadOf(buf) }));
+    this.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.ts, data }));
     this.ts += Math.round((frames / OPUS_RATE) * 1e6);
   }
 
@@ -327,6 +359,7 @@ export class CodecReceiver {
     return {
       packets: this.reorder.received,
       lossPct: this.reorder.lossPct(),
+      recovered: this.reorder.recovered,
       late: this.reorder.late,
       jitterMs: this.jitter.jitter,
       oneWayMinMs: this.delay.min(),

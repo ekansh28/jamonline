@@ -43,3 +43,25 @@ test('wraps around 2^32', () => {
   rb.push(0xffffffff, 0); rb.push(0, 0); rb.push(1, 0);
   assert.deepEqual(out, ['d4294967295', 'd0', 'd1']);
 });
+
+test('redundant copy fills a lost packet before the next one decodes', () => {
+  const { rb, out } = harness(2);
+  rb.push(1, 1);
+  // packet 2 lost; packet 3 carries a copy of 2
+  assert.equal(rb.recover(2, 2), true);
+  rb.push(3, 3);
+  assert.deepEqual(out, ['d1', 'd2', 'd3']);
+  assert.equal(rb.lostCount, 0);
+  assert.equal(rb.recovered, 1);
+  assert.equal(rb.rawLossCount(), 1);
+  // copies of packets already decoded or already held are ignored
+  assert.equal(rb.recover(3, 3), false);
+  assert.equal(rb.push(2, 2), 'late');
+});
+
+test('no recovery before the first packet', () => {
+  const { rb, out } = harness(2);
+  assert.equal(rb.recover(9, 9), false);
+  rb.push(10, 10);
+  assert.deepEqual(out, ['d10']);
+});

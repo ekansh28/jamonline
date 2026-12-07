@@ -135,6 +135,12 @@ export class JamSession {
         this.sendGain.connect(this.sendCap).connect(engine.sink);
         this.codecSender = new CodecSender(engine, { ring: new Ring(rb), shared, port: this.sendCap.port }, cfg, sup.encodeRate, (p) => this.toShared(p));
         this.codecSender.start();
+        // Test hook (e2e): {"red":"on"|"off","drop":0.1} in localStorage 'jam.debug.v1'.
+        try {
+          const dbg = JSON.parse(localStorage.getItem('jam.debug.v1') ?? 'null') as { red?: 'on' | 'off'; drop?: number } | null;
+          if (dbg?.red === 'on' || dbg?.red === 'off') this.codecSender.redundancy = dbg.red;
+          if (typeof dbg?.drop === 'number') this.codecSender.testDropRate = Math.min(0.5, Math.max(0, dbg.drop));
+        } catch { /* no storage */ }
       }
 
       this.selfStrip = this.mixer.add('self');

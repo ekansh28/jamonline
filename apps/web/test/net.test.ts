@@ -88,3 +88,23 @@ test('clock sync drops samples older than the max age so slow re-syncs still tra
   assert.equal(c.rtt, 20); // the old rtt-2 sample aged out
   assert.ok(Math.abs(c.offset - 1005) < 0.5, String(c.offset));
 });
+
+test('redundant packets carry the previous frame and strip back to plain', async () => {
+  const { packRed, splitPayload, stripRed, FLAG_RED } = await import('../src/net/packet.ts');
+  const h = { flags: 0, channels: 2, frames: 240, seq: 7, captureMs: 1234.5 };
+  const cur = new Uint8Array([1, 2, 3]), prev = new Uint8Array([9, 8]);
+  const red = packRed(h, cur, prev);
+  const hh = unpackHeader(red)!;
+  assert.equal(hh.flags & FLAG_RED, FLAG_RED);
+  assert.equal(hh.seq, 7);
+  const parts = splitPayload(red, hh.flags)!;
+  assert.deepEqual([...parts.primary], [1, 2, 3]);
+  assert.deepEqual([...parts.prev!], [9, 8]);
+  const plain = stripRed(red.slice().buffer as ArrayBuffer);
+  const ph = unpackHeader(plain)!;
+  assert.equal(ph.flags & FLAG_RED, 0);
+  assert.equal(ph.captureMs, 1234.5);
+  assert.deepEqual([...payloadOf(plain)], [1, 2, 3]);
+  // a truncated redundant packet is rejected, not misread
+  assert.equal(splitPayload(red.subarray(0, HEADER_BYTES + 3), hh.flags), null);
+});
