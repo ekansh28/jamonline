@@ -67,6 +67,15 @@
   .tool.is-on.tone-danger { background: var(--danger-tint); border-color: var(--danger); color: var(--danger-text); }
   .tool-badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--text-on-accent); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); display: grid; place-items: center; }
 
+  .jam-health { display: flex; align-items: flex-start; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-2); padding: 2px 0; }
+  .jam-health-dot { flex: none; width: 8px; height: 8px; margin-top: 0.45em; border-radius: 50%; background: var(--text-3); }
+  .jam-health.tone-ok .jam-health-dot { background: var(--level-ok); }
+  .jam-health.tone-warn .jam-health-dot { background: var(--level-hot); }
+  .jam-health.tone-bad .jam-health-dot { background: var(--level-clip); }
+  .jam-health.tone-bad .jam-health-text > :first-child { color: var(--text-1); }
+  .jam-health-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .link-btn { flex: none; font: inherit; color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .link-btn:focus-visible { outline: var(--focus-outline); outline-offset: 2px; border-radius: 2px; }
   .studio-banner { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4); font-size: var(--fs-sm); border-radius: var(--r-2); }
   .studio-banner.warn { background: var(--warn-tint); color: var(--warn-text); }
   .studio-banner.danger { background: var(--danger-tint); color: var(--danger-text); }

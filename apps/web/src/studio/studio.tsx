@@ -13,6 +13,7 @@ import { Announcer, announce } from '../ui/announce.tsx';
 import { Badge, LatencyBadge } from '../ui/badge.tsx';
 import { Fader, PanKnob, Meter, faderPos, formatDb } from '../ui/slider-controls.tsx';
 import { rememberMaster, rememberStrip } from './mix-memory.ts';
+import { diagnose, type HealthInput } from './health.ts';
 import type { MeterWatch } from './meters.ts';
 import { Field, Input } from '../ui/field.tsx';
 import { Toaster, toast } from '../ui/toast.tsx';
@@ -217,6 +218,7 @@ function LiveStudio({ s }: { s: JamSession }) {
         {someoneRecording && <div class="studio-banner rec" role="status"><span class="rec-dot" aria-hidden="true" /> {recorderName} is recording this session on their device.{s.self.value?.noRecord ? ' You asked not to be recorded, so you are left out.' : ' You can tick "Don\'t record me" on your card.'}</div>}
         {s.recordingLocal.value && optedOut.length > 0 && <div class="studio-banner" role="status"><Icon name="info" size={16} /> {optedOut.join(', ')} asked not to be recorded and {optedOut.length === 1 ? 'is' : 'are'} left out of your recording.</div>}
         {s.inputLost.value && <div class="studio-banner danger" role="alert"><Icon name="alert" size={16} /> Your audio input disconnected. <Button size="sm" variant="secondary" onClick={() => s.reopenInput().catch((e) => toast.error(errorMessage(e)))}>Reconnect input</Button></div>}
+        {room.mode !== 'interval' && !s.isSpectator && <JamHealth s={s} onDetails={() => (showDetails.value = true)} />}
         <CountIn s={s} />
         {room.mode !== 'interval' && <TooFar s={s} />}
         {room.mode === 'interval' && <IntervalView s={s} />}
@@ -334,6 +336,36 @@ function TransportBar(p: {
 }
 
 /** Suggests Interval mode when a musician has been too far away to play in time for 10 s. */
+/** One line on how tight the jam is and, if not, who is late and why. Not a live region: it updates every second. */
+function JamHealth({ s, onDetails }: { s: JamSession; onDetails: () => void }) {
+  const more = useSignal(false);
+  const peers: HealthInput[] = [];
+  for (const r of s.remotes.value.values()) {
+    if (!s.strip(r.peer.id)) continue; // only musicians we actually hear
+    const st = r.stats;
+    peers.push({
+      name: r.peer.name, est: r.estLatencyMs, netMs: st.oneWayMs ?? (st.rttMs != null ? st.rttMs / 2 : null), bufferMs: st.jitterBufferMs,
+      lossPct: st.lossPct, concealedPct: st.concealedPct, relayed: st.relayed,
+    });
+  }
+  const info = s.engine?.info();
+  const items = diagnose(peers, (info?.outputLatencyMs ?? 0) + (info?.baseLatencyMs ?? 0));
+  if (!items.length) return null;
+  const [first, ...rest] = items;
+  return (
+    <div class={'jam-health tone-' + first.tone}>
+      <span class="jam-health-dot" aria-hidden="true" />
+      <span class="sr-only">Jam health: </span>
+      <div class="jam-health-text">
+        <span>{first.text}</span>
+        {more.value && rest.map((i) => <span key={i.name} class={'tone-' + i.tone}>{i.text}</span>)}
+      </div>
+      {rest.length > 0 && <button type="button" class="link-btn" aria-expanded={more.value} onClick={() => (more.value = !more.value)}>{more.value ? 'Less' : `+${rest.length} more`}</button>}
+      <button type="button" class="link-btn" onClick={onDetails}>Details</button>
+    </div>
+  );
+}
+
 function TooFar({ s }: { s: JamSession }) {
   const far = s.farPeers.value;
   const dismissed = useSignal('');
