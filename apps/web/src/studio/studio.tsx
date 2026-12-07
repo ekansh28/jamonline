@@ -14,7 +14,7 @@ import { Badge, LatencyBadge } from '../ui/badge.tsx';
 import { Fader, PanKnob, Meter, faderPos, formatDb } from '../ui/slider-controls.tsx';
 import { rememberMaster, rememberStrip } from './mix-memory.ts';
 import { diagnose, type HealthInput } from './health.ts';
-import type { MeterWatch } from './meters.ts';
+import { setMeterRate, type MeterWatch } from './meters.ts';
 import { Field, Input } from '../ui/field.tsx';
 import { Toaster, toast } from '../ui/toast.tsx';
 import { Alert } from '../ui/empty-state.tsx';
@@ -24,7 +24,7 @@ import { MODE_INFO, label, errorMessage } from '../ui/format.ts';
 import { JamSession, type RemoteInfo } from './session.ts';
 import { TunerDialog } from './tuner.tsx';
 import { Stage, InviteDialog, ConnectionDetails, useAnnouncements, useMeter } from './stage.tsx';
-import { loadPrefs, savePrefs } from './prefs.ts';
+import { loadPrefs, LOW_POWER, savePrefs } from './prefs.ts';
 import { intervalMs, intervalProgress } from './interval.ts';
 import './studio.css';
 
@@ -147,6 +147,13 @@ function LiveStudio({ s }: { s: JamSession }) {
   const chatOpen = useSignal(window.innerWidth > 1280);
   const mixerOpen = useSignal(wide);
   const mixerEl = useRef<HTMLElement>(null);
+  // Low power: calmer visuals (meters at 15 per second, no animations) for the length of the session.
+  useEffect(() => {
+    if (!s.lowPower) return;
+    setMeterRate(LOW_POWER.meterHz);
+    document.documentElement.classList.add('low-power');
+    return () => { setMeterRate(0); document.documentElement.classList.remove('low-power'); };
+  }, []);
   // On a phone the mixer sits below the stage: bring it into view when it is opened, not just render it off-screen.
   useEffect(() => mixerOpen.subscribe((open) => {
     if (!open || window.innerWidth > 760) return;
@@ -486,7 +493,7 @@ function SelfStrip({ s }: { s: JamSession }) {
   const prefs = s.prefs;
   const inMeter = useMeter('in', () => s.input?.meter.view ?? null);
   const monOn = useSignal(prefs.monitor);
-  const stereo = prefs.channels === 2;
+  const stereo = prefs.channels === 2 && !s.lowPower;
   return (
     <StripShell name="Your input" sub={stereo ? 'stereo' : 'mono'} meter={inMeter} class="strip-self">
       {/* Input gain has its own range (±24 dB), so the meter carries its own dBFS scale instead of sharing the fader's. */}

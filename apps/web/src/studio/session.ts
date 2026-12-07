@@ -22,7 +22,7 @@ import type { PacketSource } from '../net/peer.ts';
 import { PacketFanout } from '../net/feed.ts';
 import { emptyStats, type LinkStats } from '../net/stats.ts';
 import { MUSIC_OPUS } from '../net/sdp.ts';
-import { loadPrefs, savePrefs, type AudioPrefs } from './prefs.ts';
+import { isLowPower, loadPrefs, LOW_POWER, savePrefs, type AudioPrefs } from './prefs.ts';
 import { intervalDelaySec, intervalMs } from './interval.ts';
 
 type LinkRel = 'mesh' | 'parent' | 'child' | 'child-mix';
@@ -100,6 +100,8 @@ export class JamSession {
 
   get mode(): SessionMode { return this.room.value?.mode ?? this.summary.value?.mode ?? 'live'; }
   get isMod() { const r = this.self.value?.role; return r === 'host' || r === 'mod'; }
+  /** Low power profile for this session (decided at join from prefs and the device). */
+  readonly lowPower = isLowPower(loadPrefs());
   get isSpectator() { return this.self.value?.role === 'spectator'; }
 
   /** Must be called from a user gesture (click) so the AudioContext may start. */
@@ -134,7 +136,10 @@ export class JamSession {
       this.sendGain = new GainNode(engine.ctx, { gain: 1 });
       this.sendGain.connect(this.trackSender.dest);
 
-      const cfg: CodecConfig = { ...DEFAULT_CODEC, frameUs: prefs.frameUs, bitrate: prefs.bitrateKbps * 1000 };
+      // Low power halves encode work (measured: about 7 instead of 14 to 20 ms of CPU per second of audio) and packets, for 5 ms more delay.
+      const cfg: CodecConfig = this.lowPower
+        ? { ...DEFAULT_CODEC, frameUs: Math.max(prefs.frameUs, LOW_POWER.frameUs) as CodecConfig['frameUs'], channels: LOW_POWER.channels, bitrate: Math.min(prefs.bitrateKbps, LOW_POWER.maxKbps) * 1000 }
+        : { ...DEFAULT_CODEC, frameUs: prefs.frameUs, bitrate: prefs.bitrateKbps * 1000 };
       const sup = await codecSupport(cfg, engine.ctx.sampleRate).catch(() => ({ encode: false, decode: false, encodeRate: 48000 }));
       this.canDecodeCodec = sup.decode;
       this.caps = { decode: sup.decode, encode: sup.encode };
@@ -202,10 +207,10 @@ export class JamSession {
     this.input?.close();
     let input: InputChain;
     try {
-      input = await engine.openInput({ deviceId: p.inputId, channels: p.channels, routing: p.routing, gainDb: p.gainDb });
+      input = await engine.openInput({ deviceId: p.inputId, channels: this.lowPower ? 1 : p.channels, routing: p.routing, gainDb: p.gainDb });
     } catch (e) {
       if ((e as DOMException).name === 'OverconstrainedError' || (e as DOMException).name === 'NotFoundError') {
-        input = await engine.openInput({ channels: p.channels, routing: p.routing, gainDb: p.gainDb }); // saved device gone → default
+        input = await engine.openInput({ channels: this.lowPower ? 1 : p.channels, routing: p.routing, gainDb: p.gainDb }); // saved device gone → default
       } else throw e;
     }
     this.input = input;

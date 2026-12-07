@@ -30,3 +30,15 @@ test('mix memory keeps fader and pan per name (case-insensitive) and the master 
   mem.set('jam.mix.v1', '{broken');
   assert.equal(recallMaster(), 0, 'bad storage falls back to defaults');
 });
+
+test('low power: on/off are explicit, auto follows the device', async () => {
+  const { isLowPower } = await import('../src/studio/prefs.ts');
+  const desk = { hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150' };
+  const phone = { hardwareConcurrency: 8, userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile Chrome/150' };
+  const old = { hardwareConcurrency: 4, userAgent: desk.userAgent };
+  assert.equal(isLowPower({ lowPower: 'auto' }, desk), false);
+  assert.equal(isLowPower({ lowPower: 'auto' }, phone), true);
+  assert.equal(isLowPower({ lowPower: 'auto' }, old), true);
+  assert.equal(isLowPower({ lowPower: 'off' }, phone), false);
+  assert.equal(isLowPower({ lowPower: 'on' }, desk), true);
+});

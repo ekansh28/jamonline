@@ -296,3 +296,6 @@
 
 .stage-optout { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 .stage-optout input { width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* Low power profile: no animations or transitions while in a session. */
+:root.low-power *, :root.low-power *::before, :root.low-power *::after { animation: none !important; transition: none !important; }

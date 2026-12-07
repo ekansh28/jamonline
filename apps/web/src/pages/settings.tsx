@@ -12,6 +12,7 @@ import { toast } from '../ui/toast.tsx';
 import { theme } from '../ui/theme.ts';
 import { dateFmt, errorMessage } from '../ui/format.ts';
 import { useRequireAuth, useTitle } from '../ui/use-async.ts';
+import { loadPrefs, savePrefs, weakDevice, type AudioPrefs } from '../studio/prefs.ts';
 
 export default function Settings(_: { params: Record<string, string> }) {
   const user = useRequireAuth();
@@ -41,6 +42,7 @@ export default function Settings(_: { params: Record<string, string> }) {
               <Button icon="sliders" href="/setup">Open audio setup</Button>
               <Button icon="signal" variant="ghost" href="/diagnostics">Run diagnostics</Button>
             </div>
+            <LowPowerSetting />
           </div>
         </section>
 
@@ -74,6 +76,25 @@ export default function Settings(_: { params: Record<string, string> }) {
 
       <DeleteAccount guest={!!user.guest} />
     </AppShell>
+  );
+}
+
+/** Low power profile: Auto / On / Off, applied the next time you join a room. */
+function LowPowerSetting() {
+  const [v, setV] = useState(loadPrefs().lowPower);
+  const weak = weakDevice();
+  return (
+    <div style={{ marginTop: "var(--s-4)", display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
+      <span class="text-sm" style={{ fontWeight: 'var(--fw-semibold)' }} aria-hidden="true">Low power mode</span>
+      <Tabs variant="segmented" label="Low power mode" value={v}
+        onChange={(x) => { const lp = x as AudioPrefs['lowPower']; savePrefs({ lowPower: lp }); setV(lp); }}
+        items={[{ id: 'auto', label: 'Auto' }, { id: 'on', label: 'On' }, { id: 'off', label: 'Off' }]} />
+      <p class="text-sm subtle">
+        Low power sends your sound in mono, in 10 ms packets, and draws the meters less often. That about halves the work your device does
+        to send audio and adds about 5 ms of delay. Use it on a phone or an older laptop if you hear clicks or dropouts.
+        {' '}On this device, Auto means {weak ? 'on' : 'off'}. Changes apply the next time you join a room.
+      </p>
+    </div>
   );
 }
 

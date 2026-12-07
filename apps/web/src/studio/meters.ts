@@ -21,9 +21,14 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 let raf = 0;
+let minGapMs = 0, lastTick = 0;
+/** Cap meter redraws (low power: 15 per second). 0 = every frame. */
+export function setMeterRate(hz: number) { minGapMs = hz > 0 ? 1000 / hz - 2 : 0; }
 
 function tick(t: number) {
   raf = 0;
+  if (minGapMs && t - lastTick < minGapMs) { schedule(); return; }
+  lastTick = t;
   for (const e of entries.values()) {
     const v = e.view();
     const dt = e.last ? Math.min(100, t - e.last) : 16;

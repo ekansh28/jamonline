@@ -246,7 +246,7 @@ export function ConnectionDetails({ s, open, onClose }: { s: JamSession; open: b
           </table>
         </div>
       )}
-      <p class="overview-foot mono">Your device: {info ? `${info.sampleRate / 1000} kHz · ${info.renderQuantumSize}-frame blocks · output path ≈ ${localMs?.toFixed(1)} ms` : '–'}{room.mode === 'studio' ? ' · Studio mode adds a small safety buffer' : ''}</p>
+      <p class="overview-foot mono">Your device: {info ? `${info.sampleRate / 1000} kHz · ${info.renderQuantumSize}-frame blocks · output path ≈ ${localMs?.toFixed(1)} ms` : '–'}{room.mode === 'studio' ? ' · Studio mode adds a small safety buffer' : ''}{s.lowPower ? ' · Low power: 10 ms mono frames' : ''}</p>
       {remotes.some((r) => (r.estLatencyMs ?? 0) > 50) && (
         <Alert tone="warn" title="High delay on at least one connection">Tight rhythmic playing is hard above about 50 ms. Try wired Ethernet, close other uploads, or switch this room to Interval mode for distant musicians.</Alert>
       )}
