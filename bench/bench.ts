@@ -53,7 +53,7 @@ async function loopMain() {
     const shared = engine.shared && typeof (Atomics as any).waitAsync === 'function';
     const rb = allocRing(2, 1 << 14, shared);
     cap.port.postMessage({ tap: rb });
-    codecSender = new CodecSender(engine, { ring: new Ring(rb), shared, port: cap.port }, cfg, sup.encodeRate, toShared);
+    codecSender = new CodecSender(engine.ctx.sampleRate, { ring: new Ring(rb), shared, port: cap.port }, cfg, sup.encodeRate, toShared);
     codecSender.start();
     w.senderStats = () => codecSender!.stats;
   } else txTrack.connectSource(cap);
@@ -89,7 +89,8 @@ function impair(link: PeerLink) {
     const dc = link.audioDc;
     if (!dc) return;
     clearInterval(iv);
-    const orig = (e: MessageEvent) => link.codecRx.handlePacket(e.data);
+    const rx = link.codecRx as unknown as { handlePacket(b: ArrayBuffer): void };
+    const orig = (e: MessageEvent) => rx.handlePacket(e.data);
     dc.onmessage = (e) => {
       if (Math.random() < loss) return;
       if (jitterMs > 0) setTimeout(() => orig(e), Math.random() * jitterMs);
@@ -126,7 +127,7 @@ async function main() {
       const shared = engine.shared && typeof (Atomics as any).waitAsync === 'function';
       const rb = allocRing(2, 1 << 14, shared);
       cap.port.postMessage({ tap: rb });
-      codecSender = new CodecSender(engine, { ring: new Ring(rb), shared, port: cap.port }, cfg, sup.encodeRate, toShared);
+      codecSender = new CodecSender(engine.ctx.sampleRate, { ring: new Ring(rb), shared, port: cap.port }, cfg, sup.encodeRate, toShared);
       codecSender.start();
       w.senderStats = () => codecSender!.stats;
     } else {

@@ -54,10 +54,14 @@ export class JitterController {
   driftPpm = 0;          // slow average of applied correction ≈ clock drift between sender and receiver
   underruns = 0;
   overruns = 0;           // hard drops because buffer grew far past target
+  /** Unused headroom (lowest level minus one block) of each recent 0.5 s window, oldest first. */
+  private readonly spare: number[] = [];
+  private streak = 0;
+  private blocksSinceUnderrun = 1e9;
   private windowMin = Infinity;
   private windowBlocks = 0;
-  private cleanWindows = 0;
   private readonly blocksPerWindow: number;
+  private readonly block: number;
   private readonly lowRise: number;
   private readonly act: JitterAction = { primed: false, ratio: 1, drop: 0 };
 
@@ -65,6 +69,7 @@ export class JitterController {
     this.cfg = cfg;
     this.target = cfg.initialTargetFrames;
     this.blocksPerWindow = Math.max(1, Math.round((cfg.sampleRate * 0.5) / blockFrames));
+    this.block = blockFrames;
     // relax by one packet per ~250 ms
     this.lowRise = cfg.packetFrames / Math.max(1, (cfg.sampleRate * 0.25) / blockFrames);
   }
@@ -78,6 +83,7 @@ export class JitterController {
   update(buffered: number): JitterAction {
     const a = this.act;
     a.drop = 0;
+    this.blocksSinceUnderrun++;
     const p = this.cfg.packetFrames;
 
     if (!this.primed) {
@@ -112,16 +118,29 @@ export class JitterController {
     if (++this.windowBlocks >= this.blocksPerWindow) {
       // Excess headroom for a whole window (e.g. after a jitter spike passed): trim it now with a
       // crossfaded skip instead of waiting seconds for the ±ppm resampler to drain it.
+      // One packet of slack is the normal arrival sawtooth; more than that is latency nobody needs.
       const excess = this.windowMin - this.target;
-      if (excess > 2 * p && a.drop === 0) {
-        a.drop = Math.floor(excess - p / 2);
+      if (excess > p + 32 && a.drop === 0) {
+        a.drop = Math.floor(excess - p / 4);
         this.low -= a.drop;
         this.overruns++;
       }
-      this.cleanWindows++;
-      if (this.cfg.adaptive && this.cleanWindows >= 4) {
-        this.target = Math.max(this.cfg.minTargetFrames, this.target - Math.max(8, Math.floor(p / 4)));
-        this.cleanWindows = 2; // keep shrinking every window while clean
+      // Shrink only by headroom that went unused in every window of the last SPARE_WINDOWS (10 s), minus a
+      // safety margin. No probing: the buffer gets smaller only on evidence, so it does not shrink into dropouts.
+      // Evidence only counts once the level has settled near the target: while it drains from above,
+      // a high minimum says nothing about how deep the network's dips are.
+      if (this.cfg.adaptive && this.low - this.target > p / 2) this.spare.length = 0;
+      else if (this.cfg.adaptive) {
+        this.spare.push(Math.min(this.windowMin, this.target + p) - this.block);
+        if (this.spare.length > SPARE_WINDOWS) this.spare.shift();
+        if (this.spare.length === SPARE_WINDOWS) {
+          const unused = Math.min(...this.spare) - SAFETY_FRAMES;
+          const step = Math.min(Math.floor(unused), Math.max(8, Math.floor(p / 4)), this.target - this.cfg.minTargetFrames);
+          if (step > 0) {
+            this.target -= step;
+            for (let i = 0; i < this.spare.length; i++) this.spare[i] -= step;
+          }
+        }
       }
       this.windowMin = Infinity;
       this.windowBlocks = 0;
@@ -135,10 +154,20 @@ export class JitterController {
   onUnderrun() {
     this.underruns++;
     this.primed = false;
-    this.cleanWindows = 0;
-    if (this.cfg.adaptive) this.target = Math.min(this.cfg.maxTargetFrames, this.target + this.cfg.packetFrames);
+    if (this.cfg.adaptive) {
+      // Dropouts close together mean the dips are deep: grow faster (1, 2, 3... packets) instead of
+      // dropping out once per packet of missing headroom.
+      this.streak = this.blocksSinceUnderrun < this.blocksPerWindow * 10 ? this.streak + 1 : 1;
+      this.target = Math.min(this.cfg.maxTargetFrames, this.target + this.cfg.packetFrames * this.streak);
+      this.spare.length = 0; // old evidence no longer holds
+    }
+    this.blocksSinceUnderrun = 0;
   }
 }
+
+/** Windows (0.5 s each) of evidence needed before the buffer shrinks, and the headroom always kept (frames). */
+export const SPARE_WINDOWS = 20;
+export const SAFETY_FRAMES = 192;
 
 const HIST = 256;
 const FADE_IN = 64;

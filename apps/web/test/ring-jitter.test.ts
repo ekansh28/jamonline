@@ -47,11 +47,28 @@ test('jitter controller primes at target, grows on underrun, shrinks when slack 
   assert.equal(jc.underruns, 1);
   assert.equal(jc.target, t0 + 120);
   assert.equal(jc.primed, false);
-  // feed a level with lots of slack for 3 seconds: target should come down to the floor-ish
+  // Shrinks only on evidence: 10 s of a settled level that never used its headroom.
   const high = jc.target;
-  for (let i = 0; i < 375 * 3; i++) jc.update(high + 240);
-  assert.ok(jc.target < high, `target ${jc.target} should shrink below ${high}`);
+  jc.update(high + 120);
+  for (let i = 0; i < 375 * 5; i++) jc.update(high + (i % 2 ? 180 : 60)); // packet sawtooth
+  assert.equal(jc.target, high, 'not before 10 s of evidence');
+  for (let i = 0; i < 375 * 12; i++) jc.update(high + (i % 2 ? 180 : 60));
+  assert.ok(jc.target < high, `target ${jc.target} should shrink below ${high} with unused headroom`);
   assert.ok(jc.target >= cfg.minTargetFrames);
+});
+
+test('jitter controller never shrinks into dips it has seen, and grows faster on clustered dropouts', () => {
+  const cfg = defaultJitterConfig(48000, 240);
+  const jc = new JitterController(cfg, 128);
+  jc.update(jc.target + 240);
+  // Level settles at the target but dips to one block of headroom every 3 s: no spare headroom, no shrinking.
+  const t = jc.target;
+  for (let i = 0; i < 375 * 30; i++) jc.update(i % 1125 === 0 ? 130 : t + 20);
+  assert.equal(jc.target, t);
+  const before = jc.target;
+  jc.onUnderrun();
+  jc.onUnderrun();
+  assert.equal(jc.target, before + 240 + 480, 'second dropout in a row grows by two packets');
 });
 
 test('jitter controller trims hard overruns and steers ratio by fill error', () => {
