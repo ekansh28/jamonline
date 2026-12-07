@@ -8,7 +8,7 @@ import type { SignalData, TransportKind } from '@jam/protocol';
 import type { AudioEngine } from '../audio/engine.ts';
 import { mungeOpus, MUSIC_OPUS, type OpusParams } from './sdp.ts';
 import { attachRemoteTrack, configureAudioSender, minimiseReceiverDelay, type TrackSender } from './transport-track.ts';
-import { CodecReceiver, reflectEcho, type CodecSender } from './transport-codec.ts';
+import { CodecReceiver, reflectEcho } from './transport-codec.ts';
 import type { JitterConfig } from '../audio/jitter.ts';
 import { pollPcStats, type LinkStats } from './stats.ts';
 
@@ -26,7 +26,12 @@ export interface PeerLinkOptions {
   /** Desired send transport; 'codec' silently falls back to 'track' if either side lacks WebCodecs Opus. */
   preferred: TransportKind;
   trackSender: TrackSender;
-  codecSender: CodecSender | null;
+  /** Where outgoing codec packets come from: our own encoder, the broadcast mix encoder, or a relay. */
+  codecSender: PacketSource | null;
+  /** Never send the audio track (listeners send nothing; tree links carry only the broadcast stream). */
+  noTrack?: boolean;
+  /** Called with every packet received on the audio channel (listeners forward these down the tree). */
+  onAudioPacket?: (buf: ArrayBuffer) => void;
   /** Does this browser decode WebCodecs Opus? */
   canDecodeCodec: boolean;
   opus?: OpusParams;
@@ -37,6 +42,9 @@ export interface PeerLinkOptions {
   echoResponder?: boolean;
   onState?: (s: LinkState) => void;
 }
+
+/** Anything that can push codec packets into a set of data channels. */
+export interface PacketSource { addChannel(dc: RTCDataChannel): void; removeChannel(dc: RTCDataChannel): void }
 
 /** What this peer can *receive*. */
 interface Caps { codecDecode: boolean }
@@ -146,7 +154,10 @@ export class PeerLink {
       this.echoDc = pc.createDataChannel('echo', { ...unreliable, id: 1 });
       this.ctlDc = pc.createDataChannel('ctl', { ordered: true, negotiated: true, id: 2 });
       for (const dc of [this.audioDc, this.echoDc, this.ctlDc]) dc.binaryType = 'arraybuffer';
-      this.audioDc.onmessage = (e) => this.codecRx.handlePacket(e.data as ArrayBuffer);
+      this.audioDc.onmessage = (e) => {
+        this.o.onAudioPacket?.(e.data as ArrayBuffer); // forward first: decoding may transfer the buffer
+        this.codecRx.handlePacket(e.data as ArrayBuffer);
+      };
       this.echoDc.onmessage = (e) => {
         const buf = e.data as ArrayBuffer;
         if (this.o.echoResponder && reflectEcho(buf, this.echoDc!)) return;
@@ -174,10 +185,18 @@ export class PeerLink {
       sender?.replaceTrack(null).catch(() => {});
     } else {
       if (this.audioDc) this.o.codecSender?.removeChannel(this.audioDc);
+      if (this.o.noTrack) { if (sender?.track) sender.replaceTrack(null).catch(() => {}); return; }
       if (sender && sender.track !== this.o.trackSender.track) {
         sender.replaceTrack(this.o.trackSender.track).then(() => configureAudioSender(sender, this.opus.maxAverageBitrate)).catch(() => {});
       }
     }
+  }
+
+  /** Swap where outgoing codec packets come from without renegotiating (e.g. a relay becoming the mix node). */
+  setCodecSender(src: PacketSource | null) {
+    if (this.audioDc) this.o.codecSender?.removeChannel(this.audioDc);
+    this.o.codecSender = src;
+    if (this.audioDc) this.applySendTransport();
   }
 
   setPreferredTransport(kind: TransportKind) {

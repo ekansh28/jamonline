@@ -14,6 +14,7 @@ import { config, log, type Env } from './env.ts';
 import { RateLimiter } from './ratelimit.ts';
 import type { TicketPayload } from './tickets.ts';
 import { TS_DENOMS, isObj, sanitize } from './validate.ts';
+import { assignFeed, type FeedCaps } from './feed.ts';
 
 /** Restrained accent palette for channel strips, assigned by join order. */
 export const PEER_COLORS = ['#6f9bd1', '#d18f6f', '#7fb38a', '#b08fd1', '#cdb46a', '#6fbfb8', '#d17f9e', '#9aa3b5'];
@@ -23,8 +24,10 @@ const MAX_MESSAGE = 64 * 1024;
 
 export const isMusicianRole = (r: Role) => r !== 'spectator';
 
+
+
 /** Per-socket state, kept in the socket's attachment so it survives hibernation. */
-interface Attachment { peer: Peer; joinSeq: number; historyId: number; detached?: boolean }
+interface Attachment { peer: Peer; joinSeq: number; historyId: number; caps?: FeedCaps; detached?: boolean }
 interface Conn { ws: WebSocket; att: Attachment }
 interface StoredChat { line: ChatLine; userId: string }
 interface LinkStats { rttMs: number; jitterMs: number; lossPct: number; relayed: boolean; at: number }
@@ -330,10 +333,12 @@ export class Room extends DurableObject<Env> {
       this.nonces.set(t.nonce, t.exp);
       await this.ctx.storage.put('nonces', Object.fromEntries(this.nonces));
 
+      const capsParam = new URL(request.url).searchParams.get('caps') ?? '';
+      const caps: FeedCaps = { decode: capsParam.includes('d'), encode: capsParam.includes('e') };
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
       this.ctx.acceptWebSocket(server);
-      await this.attach(server, t);
+      await this.attach(server, t, caps);
       return new Response(null, { status: 101, webSocket: client });
     });
   }
@@ -343,7 +348,7 @@ export class Room extends DurableObject<Env> {
     closeWs(ws, closeCode, code);
   }
 
-  private async attach(ws: WebSocket, t: TicketPayload) {
+  private async attach(ws: WebSocket, t: TicketPayload, caps: FeedCaps = { decode: false, encode: false }) {
     const roomOk = await this.ensure(t.roomId);
     if (!roomOk) return this.fail(ws, 'not_found', 'Room or user no longer exists');
     if (this.bans.has(t.userId)) return this.fail(ws, 'banned', 'You were removed from this room');
@@ -395,9 +400,11 @@ export class Room extends DurableObject<Env> {
       id: newId(6), userId: user.id, name: user.display_name, role, instrument,
       color: replaced ? replaced.att.peer.color : this.pickColor(), ready: false, muted: false,
     };
-    const conn: Conn = { ws, att: { peer, joinSeq: this.seq, historyId } };
-    this.setAttachment(conn);
+    const conn: Conn = { ws, att: { peer, joinSeq: this.seq, historyId, caps } };
+    if (role === 'spectator') peer.up = null;
     this.peers.set(peer.id, conn);
+    this.updateFeed(conn);
+    this.setAttachment(conn);
     await this.ctx.storage.put('seq', this.seq);
     await this.scheduleMirror();
 
@@ -434,6 +441,7 @@ export class Room extends DurableObject<Env> {
       await this.saveReservations();
     }
     if (role === 'host') this.handover();
+    if (role === 'spectator') this.updateFeed();
     if (this.peers.size === 0 && this.state) {
       this.state.metronome = { running: false, startAt: 0 };
       this.state.recording = { active: false, by: null, startAt: 0 };
@@ -452,6 +460,25 @@ export class Room extends DurableObject<Env> {
     next.att.peer.role = 'host';
     this.setAttachment(next);
     this.broadcast({ t: 'peer-update', peer: next.att.peer });
+  }
+
+  /** Re-plans the listener broadcast tree and announces every listener whose feed changed.
+   *  `quiet` is a peer whose own join/update message will carry the new values (no extra update). */
+  private updateFeed(quiet?: Conn) {
+    const listeners = [...this.peers.values()].filter((c) => c.att.peer.role === 'spectator');
+    const plan = assignFeed(listeners.map((c) => ({
+      id: c.att.peer.id, joinSeq: c.att.joinSeq, caps: c.att.caps ?? { decode: false, encode: false },
+      up: c.att.peer.up, mix: !!c.att.peer.mix,
+    })), LIMITS.feedFanout);
+    for (const c of listeners) {
+      const a = plan.get(c.att.peer.id)!;
+      if (c.att.peer.up === a.up && !!c.att.peer.mix === a.mix) continue;
+      c.att.peer.up = a.up;
+      if (a.mix) c.att.peer.mix = true; else delete c.att.peer.mix;
+      this.setAttachment(c);
+      // The quiet peer (just joining) learns everything from its welcome, so it is skipped as a recipient too.
+      if (c !== quiet) this.broadcast({ t: 'peer-update', peer: c.att.peer }, quiet?.att.peer.id);
+    }
   }
 
   // ---------- Hibernation API handlers ----------
@@ -662,8 +689,11 @@ export class Room extends DurableObject<Env> {
           default:
             throw new MsgError('bad_message', 'Unknown action');
         }
+        if (target.att.peer.role === 'spectator') target.att.peer.up ??= null;
+        else { delete target.att.peer.up; delete target.att.peer.mix; }
         this.setAttachment(target);
         this.broadcast({ t: 'peer-update', peer: target.att.peer });
+        this.updateFeed(target);
         await this.scheduleMirror();
         return;
       }

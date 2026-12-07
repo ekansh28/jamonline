@@ -13,10 +13,16 @@ import { SignalingClient, type SignalingState } from '../net/signaling.ts';
 import { PeerLink, type LinkState } from '../net/peer.ts';
 import { TrackSender } from '../net/transport-track.ts';
 import { CodecSender, codecSupport, DEFAULT_CODEC, type CodecConfig } from '../net/transport-codec.ts';
+import { PacketFanout } from '../net/feed.ts';
 import { emptyStats, type LinkStats } from '../net/stats.ts';
 import { MUSIC_OPUS } from '../net/sdp.ts';
 import { loadPrefs, savePrefs, type AudioPrefs } from './prefs.ts';
 import { intervalDelaySec, intervalMs } from './interval.ts';
+
+type LinkRel = 'mesh' | 'parent' | 'child' | 'child-mix';
+
+/** The broadcast stream for listeners: robustness over latency (an audience does not play along). */
+const FEED_CODEC: CodecConfig = { frameUs: 20000, bitrate: 96_000, application: 'audio', channels: 2 };
 
 export type SessionStatus = 'idle' | 'joining' | 'live' | 'reconnecting' | 'ended' | 'error';
 
@@ -59,6 +65,15 @@ export class JamSession {
   private sendGain: GainNode | null = null;
   private sendCap: AudioWorkletNode | null = null;
   private canDecodeCodec = false;
+  /** Broadcast-tree capabilities, sent to the room server when connecting. */
+  private caps = { decode: false, encode: false };
+  private encodeRate = 48000;
+  /** Relationship each open link was created for (mesh / parent / child / child-mix). */
+  private linkRel = new Map<string, LinkRel>();
+  /** Forwards the broadcast stream to our children in the listener tree. */
+  private fanout = new PacketFanout();
+  /** Only on the mix node: sum of the musicians → one Opus encoder → children. */
+  private feed: { bus: GainNode; cap: AudioWorkletNode; sender: CodecSender } | null = null;
   private iceServers: RTCIceServer[] = [];
   private statsTimer: ReturnType<typeof setInterval> | undefined;
   private unwatch: (() => void) | null = null;
@@ -109,6 +124,8 @@ export class JamSession {
       const cfg: CodecConfig = { ...DEFAULT_CODEC, frameUs: prefs.frameUs, bitrate: prefs.bitrateKbps * 1000 };
       const sup = await codecSupport(cfg, engine.ctx.sampleRate).catch(() => ({ encode: false, decode: false, encodeRate: 48000 }));
       this.canDecodeCodec = sup.decode;
+      this.caps = { decode: sup.decode, encode: sup.encode };
+      this.encodeRate = sup.encodeRate || 48000;
       if (sup.encode) {
         // Dedicated send-tap node after the mute gain, so muting never touches meters/monitoring.
         const shared = engine.shared && typeof (Atomics as unknown as { waitAsync?: unknown }).waitAsync === 'function';
@@ -182,7 +199,8 @@ export class JamSession {
       getUrl: async () => {
         const t = this.firstTicket ?? (await api.joinRoom(this.roomId, this.joinReq));
         this.firstTicket = null;
-        return `${wsBase}${t.wsUrl}?ticket=${encodeURIComponent(t.ticket)}`;
+        const caps = (this.caps.decode ? 'd' : '') + (this.caps.encode ? 'e' : '');
+        return `${wsBase}${t.wsUrl}?ticket=${encodeURIComponent(t.ticket)}&caps=${caps}`;
       },
       onMessage: (m) => this.onMessage(m),
       onState: (s, d) => {
@@ -212,8 +230,9 @@ export class JamSession {
         });
         // Reconcile links: drop ones for peers that are gone (after a signaling reconnect).
         const ids = new Set(m.peers.map((p) => p.id));
-        for (const id of [...this.links.keys()]) if (!ids.has(id)) this.dropPeer(id);
-        for (const p of m.peers) this.upsertPeer(p);
+        for (const id of [...this.remotes.value.keys()]) if (!ids.has(id)) this.dropPeer(id);
+        for (const p of m.peers) this.upsertPeer(p, false);
+        this.reconcileLinks();
         this.send({ t: 'state', instrument: this.prefs.instrument, muted: false });
         this.applyMetronome();
         break;
@@ -223,20 +242,20 @@ export class JamSession {
         if (m.peer.id === this.self.value?.id) {
           this.self.value = m.peer;
           this.updateClockMode();
-          // Promoted from listener: connect to the other listeners too.
-          for (const r of this.remotes.value.values()) if (!this.links.has(r.peer.id) && this.wantsLink(r.peer)) this.createLink(r.peer);
+          this.reconcileLinks(); // role or broadcast-tree position changed
           break;
         }
         this.upsertPeer(m.peer);
         break;
       }
-      case 'peer-leave': this.dropPeer(m.peerId); break;
+      case 'peer-leave': this.dropPeer(m.peerId); this.reconcileLinks(); break;
       case 'signal': {
         let link = this.links.get(m.from);
         if (!link) {
           const peer = this.remotes.value.get(m.from)?.peer;
-          if (!peer) return;
-          link = this.createLink(peer);
+          const rel = peer && this.relation(peer);
+          if (!peer || !rel) return;
+          link = this.createLink(peer, rel);
         }
         link.handleSignal(m.data);
         break;
@@ -258,58 +277,132 @@ export class JamSession {
     }
   }
 
-  private upsertPeer(p: Peer) {
+  private upsertPeer(p: Peer, reconcile = true) {
     if (p.id === this.self.value?.id) return;
     const map = new Map(this.remotes.value);
     const cur = map.get(p.id);
     map.set(p.id, cur ? { ...cur, peer: p } : { peer: p, link: 'new', stats: emptyStats(), estLatencyMs: null });
     this.remotes.value = map;
-    if (!this.links.has(p.id) && this.wantsLink(p)) this.createLink(p);
+    if (reconcile) this.reconcileLinks();
   }
 
-  /** Listeners only need audio from musicians: no link between two listeners. */
-  private wantsLink(p: Peer) { return !(this.isSpectator && p.role === 'spectator'); }
+  /**
+   * Which link we need with a peer:
+   * - musicians form a full mesh, and also send to listeners who take audio straight from them
+   *   (the broadcast mix node, or listeners whose browser can't decode the broadcast);
+   * - other listeners get one stream from their parent in the broadcast tree and forward it to their children.
+   */
+  private relation(p: Peer): LinkRel | null {
+    const me = this.self.value;
+    if (!me) return null;
+    const meL = me.role === 'spectator', pL = p.role === 'spectator';
+    if (!meL && !pL) return 'mesh';
+    if (!meL) return p.up == null ? 'mesh' : null;
+    if (!pL) return me.up == null ? 'mesh' : null;
+    if (me.up === p.id) return 'parent';
+    if (p.up === me.id) return me.mix ? 'child-mix' : 'child';
+    return null;
+  }
 
-  private createLink(p: Peer): PeerLink {
+  /** Open the links we need and close the ones we no longer need (after joins, leaves, tree changes). */
+  private reconcileLinks() {
+    if (!this.engine || !this.self.value) return;
+    this.updateMixRole();
+    for (const r of this.remotes.value.values()) {
+      const want = this.relation(r.peer);
+      const have = this.linkRel.get(r.peer.id);
+      const isChild = (x: LinkRel | null | undefined) => x === 'child' || x === 'child-mix';
+      if (have && want && have !== want && isChild(have) && isChild(want)) {
+        // Same connection, new packet source: we became (or stopped being) the mix node. The child
+        // sees no change, so the link must stay up rather than be rebuilt on one side only.
+        this.links.get(r.peer.id)!.setCodecSender(want === 'child-mix' ? this.feed?.sender ?? null : this.fanout);
+        this.linkRel.set(r.peer.id, want);
+        continue;
+      }
+      if (have && have !== want) this.closeLink(r.peer.id);
+      if (want && !this.links.has(r.peer.id)) this.createLink(r.peer, want);
+    }
+  }
+
+  private createLink(p: Peer, rel: LinkRel): PeerLink {
     const engine = this.engine!;
     const selfId = this.self.value!.id;
     const mode = this.mode;
+    const spectator = this.isSpectator;
     const preferred = this.prefs.transport === 'track' ? 'track'
       : this.prefs.transport === 'codec' ? 'codec'
       : mode === 'live' ? 'codec' : 'track';
+    const tree = rel !== 'mesh';
     const link = new PeerLink({
       engine, remoteId: p.id, polite: selfId > p.id, iceServers: this.iceServers,
       sendSignal: (data) => this.send({ t: 'signal', to: p.id, data }),
-      preferred: this.isSpectator ? 'track' : preferred,
+      preferred: tree ? 'codec' : spectator ? 'track' : preferred,
       trackSender: this.trackSender!,
-      codecSender: this.isSpectator ? null : this.codecSender,
+      codecSender: rel === 'child-mix' ? this.feed?.sender ?? null : rel === 'child' ? this.fanout : spectator || tree ? null : this.codecSender,
+      noTrack: spectator,
+      onAudioPacket: rel === 'parent' ? (b) => this.fanout.send(b) : undefined,
       canDecodeCodec: this.canDecodeCodec,
       opus: { ...MUSIC_OPUS, maxAverageBitrate: this.prefs.bitrateKbps * 1000 },
-      // Studio mode trades a little delay for robustness.
-      jitter: mode === 'studio' ? { minTargetFrames: Math.round(engine.ctx.sampleRate * 0.015) } : undefined,
+      // Studio mode trades a little delay for robustness; the broadcast stream (20 ms frames) gets a 40 ms cushion.
+      jitter: rel === 'parent' ? { minTargetFrames: Math.round(engine.ctx.sampleRate * 0.04) }
+        : mode === 'studio' ? { minTargetFrames: Math.round(engine.ctx.sampleRate * 0.015) } : undefined,
       toShared: (x) => this.toShared(x),
       echoResponder: true,
       onState: (s) => this.patchRemote(p.id, { link: s }),
     });
     this.links.set(p.id, link);
+    this.linkRel.set(p.id, rel);
+    if (rel === 'child' || rel === 'child-mix') return link; // we only send to children
     const strip = this.mixer!.add(p.id);
     this.strips.set(p.id, strip);
-    if (mode === 'interval') {
+    if (mode === 'interval' && rel === 'mesh') {
       const d = new DelayNode(engine.ctx, { maxDelayTime: 179 });
       link.output.connect(d).connect(strip.input);
       this.delays.set(p.id, d);
       this.updateIntervalDelay(p.id, null);
     } else link.output.connect(strip.input);
+    if (this.feed && rel === 'mesh' && p.role !== 'spectator') strip.input.connect(this.feed.bus);
     return link;
   }
 
-  private dropPeer(id: string) {
+  /** Become (or stop being) the broadcast mix node. Feeds every musician's channel, at unity gain and
+   *  after Interval alignment but before our personal faders, into one 20 ms / 96 kb/s Opus stream. */
+  private updateMixRole() {
+    const want = !!this.self.value?.mix && this.isSpectator && this.caps.encode;
+    if (want === !!this.feed || !this.engine) return;
+    if (!want) {
+      this.feed!.sender.close();
+      this.feed!.bus.disconnect();
+      this.feed!.cap.disconnect();
+      this.feed = null;
+      return;
+    }
+    const engine = this.engine;
+    const shared = engine.shared && typeof (Atomics as unknown as { waitAsync?: unknown }).waitAsync === 'function';
+    const rb = allocRing(2, 1 << 14, shared);
+    const bus = new GainNode(engine.ctx, { gain: 1, channelCount: 2, channelCountMode: 'explicit' });
+    const cap = new AudioWorkletNode(engine.ctx, 'jam-input', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: {} });
+    cap.port.postMessage({ tap: rb });
+    bus.connect(cap).connect(engine.sink);
+    const sender = new CodecSender(engine, { ring: new Ring(rb), shared, port: cap.port }, FEED_CODEC, this.encodeRate, (x) => this.toShared(x));
+    sender.start();
+    this.feed = { bus, cap, sender };
+    for (const [id, strip] of this.strips) if (this.linkRel.get(id) === 'mesh' && this.remotes.value.get(id)?.peer.role !== 'spectator') strip.input.connect(bus);
+  }
+
+  private closeLink(id: string) {
     this.links.get(id)?.close();
     this.links.delete(id);
+    this.linkRel.delete(id);
     this.delays.get(id)?.disconnect();
     this.delays.delete(id);
     this.mixer?.remove(id);
     this.strips.delete(id);
+    this.patchRemote(id, { link: 'new', estLatencyMs: null });
+  }
+
+  private dropPeer(id: string) {
+    this.closeLink(id);
     if (this.remotes.value.has(id)) {
       const map = new Map(this.remotes.value);
       map.delete(id);
@@ -445,6 +538,9 @@ export class JamSession {
 
   private async teardownAudio() {
     clearInterval(this.statsTimer);
+    this.feed?.sender.close();
+    this.feed = null;
+    this.fanout.close();
     this.unwatch?.();
     this.unwatch = null;
     this.codecSender?.close();

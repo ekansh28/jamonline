@@ -69,7 +69,7 @@ await listener.page.getByRole('textbox', { name: 'Your name' }).fill('Fan');
 await listener.page.getByRole('button', { name: 'Listen to the jam' }).click();
 await listener.page.waitForSelector('.studio', { timeout: 15000 });
 ok('listen-only link joins as a listener', await waitCount(listener.page, 'Listeners', 1));
-ok('host sees 1 listener and still 6 musicians', (await waitCount(host.page, 'Listeners', 1)) && (await count(host.page, 'Musicians')) === 6);
+ok('host sees 1 listener and still 6 musicians', (await waitCount(host.page, 'Listeners', 1)) && (await waitCount(host.page, 'Musicians', 6)), `${await count(host.page, 'Listeners')} / ${await count(host.page, 'Musicians')}`);
 const lLinks = await listener.page.waitForFunction(() => [...document.querySelectorAll('.card-route')].filter((e) => /^Connected/.test(e.textContent)).length >= 6, null, { timeout: 45000 }).then(() => true, () => false);
 ok('listener receives audio from all 6 musicians', lLinks, `${await connectedLinks(listener.page)} connected`);
 const usesMic = await listener.page.evaluate(() => !!document.querySelector('.studio-banner.danger'));
@@ -84,13 +84,29 @@ await extra.page.getByRole('button', { name: 'Join jam' }).click();
 await extra.page.waitForSelector('.studio', { timeout: 15000 });
 ok('7th musician is seated as a listener', await waitCount(extra.page, 'Listeners', 2));
 
+// 4b. Broadcast tree: the first listener mixes, the second hears the band through it, and musicians
+// do not open a connection to the second listener (their upload does not grow with the audience).
+ok('first listener is the mix node', await listener.page.getByText('mixes the band').waitFor({ timeout: 10000 }).then(() => true, () => false));
+ok('second listener hears through the audience relay', await extra.page.getByText('Heard through the audience relay').first().waitFor({ timeout: 10000 }).then(() => true, () => false));
+const relayAudio = await extra.page.waitForFunction(async () => {
+  const f = document.querySelector('.strip-master .meter-fill');
+  return f && Number(getComputedStyle(f).getPropertyValue('--lvl')) > 0.05;
+}, null, { timeout: 30000, polling: 100 }).then(() => true, () => false);
+ok('second listener receives the mixed stream (master meter moves)', relayAudio);
+await host.page.getByRole('button', { name: 'Connection details' }).click();
+await host.page.waitForFunction(() => document.querySelectorAll('.path-table tbody tr').length >= 6, null, { timeout: 20000 }).catch(() => {});
+await host.page.waitForTimeout(1000);
+const hostRows = await host.page.locator('.path-table tbody tr').count();
+ok('host has 6 connections (5 musicians + mix node), none to the relayed listener', hostRows === 6, String(hostRows));
+await host.page.keyboard.press('Escape');
+
 // 5. Room at capacity (8): the next person gets a clear message.
 const late = await person('late');
 await late.page.goto(`${base}/i/${inviteCode}`);
 await late.page.waitForURL(/\/r\//, { timeout: 10000 });
 await late.page.getByRole('textbox', { name: 'Your name' }).fill('Too late');
 await late.page.getByRole('button', { name: 'Join jam' }).click();
-const full = await late.page.getByText('This room is full').waitFor({ timeout: 10000 }).then(() => true, () => false);
+const full = await late.page.getByText('This room is full').waitFor({ timeout: 20000 }).then(() => true, () => false);
 ok('person past room capacity sees "This room is full"', full);
 
 await browser.close();

@@ -73,7 +73,7 @@ export interface CreateRoomRequest {
   mode: SessionMode;
   visibility: Visibility;
   password?: string;
-  capacity: number; // 2..16 (P2P mesh is capped at 6 musicians in v1, rest spectators)
+  capacity: number; // 2..60 (up to 6 musicians in a P2P mesh; the rest listen through the broadcast tree)
   genre?: Genre | null;
   skill?: SkillLevel | null;
   language?: string | null;
@@ -103,6 +103,12 @@ export interface Peer {
   color: string;       // hex accent for channel strip
   ready: boolean;
   muted: boolean;      // self-muted (send side)
+  /** Listeners only. Where this listener's audio comes from:
+   *  null = straight from the musicians (the mix node, or a listener that cannot join the tree);
+   *  a peer id = forwarded by that listener (broadcast tree). Absent for musicians. */
+  up?: string | null;
+  /** The listener that mixes the musicians into the single broadcast stream for the tree. */
+  mix?: boolean;
 }
 
 export interface RoomState {
@@ -165,7 +171,9 @@ export const LIMITS = {
   roomDesc: { max: 280 },
   chat: { max: 500 },
   bio: { max: 500 },
-  capacity: { min: 2, max: 16 },
+  capacity: { min: 2, max: 60 },
   meshMusicians: 6,
+  /** Each listener forwards the broadcast stream to at most this many others. */
+  feedFanout: 3,
   bpm: { min: 30, max: 300 },
 } as const;

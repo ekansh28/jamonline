@@ -10,7 +10,7 @@ describe('rooms', () => {
   test('create validates input', async () => {
     const c = await newUser(s.base);
     const bad = [
-      { name: 'ab' }, { mode: 'karaoke' }, { visibility: 'secret' }, { capacity: 1 }, { capacity: 17 }, { capacity: 4.5 },
+      { name: 'ab' }, { mode: 'karaoke' }, { visibility: 'secret' }, { capacity: 1 }, { capacity: 61 }, { capacity: 4.5 },
       { genre: 'polka' }, { region: 'moon' }, { bpm: 10 }, { timeSig: [4, 3] }, { timeSig: [17, 4] }, { language: 'english!' },
       { password: 'abc' }, { intervalBars: 0 }, { description: 'x'.repeat(281) },
     ];

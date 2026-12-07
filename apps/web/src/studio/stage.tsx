@@ -50,7 +50,10 @@ export function Stage({ s, onInvite }: { s: JamSession; onInvite: () => void }) 
         <span class="stage-slots">{count >= cap ? 'All playing spots taken' : `${cap - count} of ${cap} playing spots open`}</span>
       </div>
       {!selfPlays && (
-        <Alert tone="info" title="You are listening">You hear everyone, nobody hears you, and your microphone is not used.{s.isMod ? '' : ' The host can invite you to play.'}</Alert>
+        <Alert tone="info" title="You are listening">You hear everyone, nobody hears you, and your microphone is not used.{s.isMod ? '' : ' The host can invite you to play.'}
+          {typeof self.up === 'string' && <> To keep the musicians' connections light, the band reaches you as one stream passed along by other listeners, a moment later than the musicians hear each other.</>}
+          {self.mix && <> Your browser mixes the band into the stream that the rest of the audience hears.</>}
+        </Alert>
       )}
       <ul class="stage-grid">
         {selfPlays && <StageCard s={s} peer={self} you />}
@@ -70,9 +73,12 @@ export function Stage({ s, onInvite }: { s: JamSession; onInvite: () => void }) 
 
 function StageCard({ s, peer, info, you }: { s: JamSession; peer: Peer; info?: RemoteInfo; you?: boolean }) {
   const m = useMeter(you ? 'card:self' : 'card:' + peer.id, () => (you ? s.input?.meter.view : s.strip(peer.id)?.meter.view) ?? null);
+  const me = s.self.value;
+  // Listeners in the broadcast tree hear the band as one stream passed along by other listeners.
+  const viaTree = !you && me?.role === 'spectator' && typeof me.up === 'string';
   const status = you
     ? (peer.muted ? 'Muted: others cannot hear you' : 'Live: others hear you')
-    : info ? linkText(info) : '';
+    : viaTree ? 'Heard through the audience relay' : info ? linkText(info) : '';
   return (
     <li class={'stage-card' + (peer.muted ? ' is-muted' : '') + (info && info.link !== 'connected' ? ' is-pending' : '')}
       style={{ '--peer-color': peer.color }} data-peer={peer.name} data-latency-ms={info?.estLatencyMs ?? ''}>
@@ -98,7 +104,7 @@ function StageCard({ s, peer, info, you }: { s: JamSession; peer: Peer; info?: R
         {you && m.clip.value && <Badge tone="danger" icon="alert">Too loud: lower your input gain</Badge>}
       </div>
       <p class="stage-status">
-        {info?.link === 'connected' && <LatencyBadge ms={info.estLatencyMs} label={`Delay from ${peer.name}`} />}
+        {!viaTree && info?.link === 'connected' && <LatencyBadge ms={info.estLatencyMs} label={`Delay from ${peer.name}`} />}
         <span class="card-route">{status}</span>
       </p>
     </li>
@@ -205,13 +211,14 @@ function InviteLink({ title, hint, url, roomName }: { title: string; hint: strin
 export function ConnectionDetails({ s, open, onClose }: { s: JamSession; open: boolean; onClose: () => void }) {
   if (!open) return <Dialog open={false} onClose={onClose} title="Connection details">{null}</Dialog>;
   const room = s.room.value!;
-  const remotes = [...s.remotes.value.values()].filter((r) => r.peer.role !== 'spectator');
+  // Every connection we actually have: musicians, plus our parent/children in the audience relay.
+  const remotes = [...s.remotes.value.values()].filter((r) => s.link(r.peer.id));
   const info = s.engine?.info();
   const localMs = info ? (info.baseLatencyMs ?? 0) + (info.outputLatencyMs ?? 0) : null;
   return (
     <Dialog open={open} onClose={onClose} title="Connection details" size="lg"
       description="Delay is how late you hear each musician: network one way, plus the receive buffer, plus your own output device. Lower is better; under 20 ms feels like a shared room.">
-      {remotes.length === 0 ? <p>No other musicians yet.</p> : (
+      {remotes.length === 0 ? <p>No connections yet.</p> : (
         <div class="table-scroll" role="region" aria-label="Connection numbers per musician" tabIndex={0}>
           <table class="path-table">
             <caption class="sr-only">Connection numbers per musician</caption>
@@ -219,7 +226,7 @@ export function ConnectionDetails({ s, open, onClose }: { s: JamSession; open: b
             <tbody>
               {remotes.map((r) => (
                 <tr key={r.peer.id}>
-                  <th scope="row"><span class="dot" style={{ background: r.peer.color }} aria-hidden="true" /> {r.peer.name}</th>
+                  <th scope="row"><span class="dot" style={{ background: r.peer.color }} aria-hidden="true" /> {r.peer.name}{r.peer.role === 'spectator' && <span class="you"> (listener)</span>}</th>
                   <td><LatencyBadge ms={r.estLatencyMs} compact /></td>
                   <td class="mono">{fmt(r.stats.rttMs)}</td>
                   <td class="mono">{fmt(r.stats.jitterMs)}</td>
