@@ -3,6 +3,7 @@
 // per-sample anything) never goes through signals: the UI reads meter views in its own rAF loop.
 import { signal, batch } from '@preact/signals';
 import type { ChatLine, ClientMsg, Peer, RoomState, RoomSummary, ServerMsg, SessionMode } from '@jam/protocol';
+import { LIMITS } from '@jam/protocol';
 import { api, HttpError } from '../api.ts';
 import { AudioEngine, InputChain, RateMismatchError, fromDb, watchDevices } from '../audio/engine.ts';
 import { Mixer, type ChannelStrip } from '../audio/mixer.ts';
@@ -15,6 +16,7 @@ import { TrackSender } from '../net/transport-track.ts';
 import { CodecSender, codecSupport, DEFAULT_CODEC, type CodecConfig, type SenderLike } from '../net/transport-codec.ts';
 import { CodecWorkerHost } from '../net/codec-host.ts';
 import { detectPitchFast, type Pitch } from '../audio/pitch.ts';
+import { FarTracker } from './far.ts';
 import type { PacketSource } from '../net/peer.ts';
 import { PacketFanout } from '../net/feed.ts';
 import { emptyStats, type LinkStats } from '../net/stats.ts';
@@ -47,6 +49,11 @@ export class JamSession {
   readonly remotes = signal<Map<string, RemoteInfo>>(new Map());
   readonly chat = signal<ChatLine[]>([]);
   readonly unread = signal(0);
+  /** Musicians too far away (network delay) to play in time with, for the Interval suggestion. */
+  readonly farPeers = signal<{ id: string; name: string; ms: number }[]>([]);
+  private readonly farTracker = new FarTracker();
+  /** Test hook: pretend every musician is this far away (ms), from localStorage 'jam.debug.v1' {"netMs":60}. */
+  private readonly debugNetMs: number | null = (() => { try { const v = JSON.parse(localStorage.getItem('jam.debug.v1') ?? 'null')?.netMs; return typeof v === 'number' ? v : null; } catch { return null; } })();
   readonly recordingLocal = signal(false);
   readonly lastTake = signal<Take | null>(null);
   readonly inputLost = signal(false);
@@ -440,6 +447,7 @@ export class JamSession {
 
   private dropPeer(id: string) {
     this.closeLink(id);
+    this.farTracker.forget(id);
     if (this.remotes.value.has(id)) {
       const map = new Map(this.remotes.value);
       map.delete(id);
@@ -475,10 +483,22 @@ export class JamSession {
         map.set(id, { ...cur, stats: s, estLatencyMs: est });
         changed = true;
         if (this.mode === 'interval') this.updateIntervalDelay(id, net !== null ? net + (s.jitterBufferMs ?? 0) : null);
+        else if (this.linkRel.get(id) === 'mesh' && cur.peer.role !== 'spectator' && !this.isSpectator) this.farTracker.update(id, this.debugNetMs ?? net, performance.now());
         // Link stats stay in the browser: sending them to the room server was its largest cost per person.
       } catch { /* closed mid-poll */ }
     }
     if (changed) this.remotes.value = map;
+    const far = this.farTracker.far(performance.now()).flatMap((f) => { const p = map.get(f.id)?.peer; return p ? [{ ...f, name: p.name }] : []; });
+    if (JSON.stringify(far) !== JSON.stringify(this.farPeers.value)) this.farPeers.value = far;
+  }
+
+  /** Host: open an Interval room with the same settings, post its invite in chat, and return its path. */
+  async openIntervalRoom(): Promise<string> {
+    const cur = this.summary.value!, room = this.room.value!;
+    const res = await api.createRoom({ name: `${cur.name} (Interval)`.slice(0, LIMITS.roomName.max), mode: 'interval', visibility: 'private', capacity: cur.capacity, bpm: room.bpm, timeSig: room.timeSig, intervalBars: 4 });
+    const link = `${location.origin}/i/${res.inviteCode}`;
+    this.sendChat(`Delay is too high for playing in time, so I opened an Interval room: ${link}`);
+    return `/r/${res.room.id}?invite=${encodeURIComponent(res.inviteCode)}`;
   }
 
   // ----- Interval mode -----

@@ -210,6 +210,7 @@ function LiveStudio({ s }: { s: JamSession }) {
         {s.recordingLocal.value && optedOut.length > 0 && <div class="studio-banner" role="status"><Icon name="info" size={16} /> {optedOut.join(', ')} asked not to be recorded and {optedOut.length === 1 ? 'is' : 'are'} left out of your recording.</div>}
         {s.inputLost.value && <div class="studio-banner danger" role="alert"><Icon name="alert" size={16} /> Your audio input disconnected. <Button size="sm" variant="secondary" onClick={() => s.reopenInput().catch((e) => toast.error(errorMessage(e)))}>Reconnect input</Button></div>}
         <CountIn s={s} />
+        {room.mode !== 'interval' && <TooFar s={s} />}
         {room.mode === 'interval' && <IntervalView s={s} />}
         <Stage s={s} onInvite={() => (showInvite.value = true)} />
       </main>
@@ -321,6 +322,29 @@ function TransportBar(p: {
         {mod && <Tool icon={room.locked ? 'lock' : 'unlock'} text={room.locked ? 'Locked' : 'Lock'} label="Lock room to new musicians" pressed={room.locked} onClick={() => s.updateRoom({ locked: !room.locked })} class="hide-sm" />}
       </div>
     </header>
+  );
+}
+
+/** Suggests Interval mode when a musician has been too far away to play in time for 10 s. */
+function TooFar({ s }: { s: JamSession }) {
+  const far = s.farPeers.value;
+  const dismissed = useSignal('');
+  const busy = useSignal(false);
+  const key = far.map((f) => f.id).join();
+  if (!far.length || dismissed.value === key) return null;
+  const who = far.length === 1 ? `${far[0].name} is` : `${far.map((f) => f.name).join(' and ')} are`;
+  const open = async () => {
+    busy.value = true;
+    try { navigate(await s.openIntervalRoom()); }
+    catch (e) { toast.error(errorMessage(e)); busy.value = false; }
+  };
+  return (
+    <div class="studio-banner warn" role="status">
+      <Icon name="clock" size={16} />
+      <span>{who} about {far[0].ms} ms away on the network. Above 40 ms, playing in time stops working. Interval mode turns the delay into a musical loop: everyone hears the others one loop later, in time.</span>
+      {s.isMod && <Button size="sm" variant="secondary" loading={busy.value} onClick={open}>Open an Interval room</Button>}
+      <IconButton size="sm" icon="close" label="Dismiss" onClick={() => (dismissed.value = key)} />
+    </div>
   );
 }
 
@@ -482,7 +506,7 @@ function Chat({ s, onClose }: { s: JamSession; onClose: () => void }) {
       <div class="chat-head"><h2 class="panel-title">Chat</h2><IconButton size="sm" icon="close" label="Hide chat" onClick={onClose} /></div>
       <ol class="chat-list" ref={list} aria-live="polite">
         {lines.length === 0 && <li class="chat-empty">No messages yet.</li>}
-        {lines.map((l) => <li key={l.id} class="chat-line"><span class="chat-name">{l.name}</span> <span class="chat-text">{l.text}</span></li>)}
+        {lines.map((l) => <li key={l.id} class="chat-line"><span class="chat-name">{l.name}</span> <span class="chat-text"><ChatText text={l.text} /></span></li>)}
       </ol>
       <form class="chat-form" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <input ref={input} aria-label="Message" maxLength={500} placeholder="Message the room" value={text.value} onInput={(e) => (text.value = (e.target as HTMLInputElement).value)} />
@@ -490,6 +514,20 @@ function Chat({ s, onClose }: { s: JamSession; onClose: () => void }) {
       </form>
     </aside>
   );
+}
+
+/** Chat text with this site's own invite links made clickable (other links stay plain text). */
+function ChatText({ text }: { text: string }) {
+  const re = new RegExp(`${location.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/i/[A-Za-z0-9_-]{10,64}`, 'g');
+  const out: (string | preact.JSX.Element)[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    out.push(text.slice(last, m.index));
+    out.push(<a href={m[0]}>{m[0]}</a>);
+    last = m.index! + m[0].length;
+  }
+  out.push(text.slice(last));
+  return <>{out}</>;
 }
 
 function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
