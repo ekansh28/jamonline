@@ -25,3 +25,13 @@ test('while measuring, says so only if nothing else is known', () => {
   assert.deepEqual(diagnose([p({ est: null }), p({ name: 'B', est: 45 })], 5).map((i) => i.name), ['B']);
   assert.deepEqual(diagnose([], 5), []);
 });
+
+test('network delay: the round trip bounds a skewed one-way reading', async () => {
+  const { netDelayMs } = await import('../src/studio/health.ts');
+  assert.equal(netDelayMs(250, 6), 6); // clocks skewed by a lopsided route to the server
+  assert.equal(netDelayMs(-40, 6), 0);
+  assert.equal(netDelayMs(4, 6), 4);
+  assert.equal(netDelayMs(null, 30), 15);
+  assert.equal(netDelayMs(12, null), 12);
+  assert.equal(netDelayMs(null, null), null);
+});

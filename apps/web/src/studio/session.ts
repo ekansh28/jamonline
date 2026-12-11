@@ -1,6 +1,7 @@
 // JamSession: owns everything a live room needs (engine, input, signaling, peer links, mixer,
 // metronome, recorder) and exposes coarse reactive state for the UI. High-rate data (meters,
 // per-sample anything) never goes through signals: the UI reads meter views in its own rAF loop.
+import { netDelayMs } from './health.ts';
 import { median, reportPairs } from '../net/edge-probe.ts';
 import { recallMaster, recallStrip } from './mix-memory.ts';
 import { signal, batch } from '@preact/signals';
@@ -491,7 +492,7 @@ export class JamSession {
         const cur = map.get(id);
         if (!cur) continue;
         // Estimate: network one-way + receive buffer + our output path. Capture side of the remote is unknown.
-        const net = s.oneWayMs ?? (s.rttMs !== null ? s.rttMs / 2 : null);
+        const net = netDelayMs(s.oneWayMs, s.rttMs);
         const est = net !== null ? net + (s.jitterBufferMs ?? 0) + outLat : null;
         map.set(id, { ...cur, stats: s, estLatencyMs: est });
         changed = true;

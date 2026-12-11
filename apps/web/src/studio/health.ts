@@ -54,3 +54,13 @@ export function diagnose(peers: HealthInput[], outMs: number): HealthItem[] {
   const worst = Math.max(...peers.map((p) => p.est ?? 0));
   return [{ tone: 'ok', score: 0, text: peers.length === 1 ? `Tight: ${peers[0].name} is ${r(worst)} ms away.` : `Tight: everyone is within ${r(worst)} ms.` }];
 }
+
+/** Network part of the delay. The one-way figure compares two clocks each synced to the room server, so
+ *  a lopsided route to the server (common far from it) skews it by tens of ms. A real one-way trip can't
+ *  take longer than the round trip, or less than nothing, so the round trip bounds it. */
+export function netDelayMs(oneWayMs: number | null, rttMs: number | null): number | null {
+  const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
+  if (!ok(oneWayMs)) return ok(rttMs) ? rttMs / 2 : null;
+  if (!ok(rttMs)) return Math.max(0, oneWayMs);
+  return Math.min(Math.max(oneWayMs, 0), rttMs);
+}
